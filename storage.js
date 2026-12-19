@@ -9,6 +9,8 @@ export const DEFAULT_SETTINGS = {
   voiceEnabled: false,
   wakeLock: false,
   miseView: "consolidated",
+  tvStage: "plan",
+  audioMode: "voice",
 };
 
 export function loadState() {
