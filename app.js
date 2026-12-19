@@ -265,8 +265,14 @@ function bindUrlImport(root) {
 
 async function runUrlImport(raw) {
   state.importStatus = "Importing recipe…";
-  renderChrome();
-  const result = await importRecipeFromUrl(raw);
+  render();
+  const result = await importRecipeFromUrl(raw, {
+    onProgress: (message) => {
+      state.importStatus = message;
+      renderChrome();
+      if (state.tvStage === "recipes" || !state.recipes.length) renderBroadcast();
+    },
+  });
   if (!result.recipe) {
     state.importStatus = result.message;
     render();
