@@ -1,4 +1,4 @@
-/** One-click sample dinner menus for Master Chef Sync. */
+/** One-click sample dinner menus for Iron Master Chef. */
 
 import { DISH_COLORS, emptyCheckItem, emptyRecipe, emptyStep, uid } from "./model.js";
 

@@ -1,6 +1,7 @@
 /** localStorage persistence for recipes, serve time, and settings. */
 
-const STORAGE_KEY = "master-chef-sync-v1";
+const STORAGE_KEY = "iron-master-chef-v1";
+const LEGACY_STORAGE_KEY = "master-chef-sync-v1";
 
 export const DEFAULT_SETTINGS = {
   ttsEnabled: true,
@@ -12,7 +13,7 @@ export const DEFAULT_SETTINGS = {
 
 export function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
@@ -39,4 +40,5 @@ export function saveState(state) {
 
 export function clearState() {
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
 }

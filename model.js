@@ -1,4 +1,4 @@
-/** Shared recipe model helpers for Master Chef Sync. */
+/** Shared recipe model helpers for Iron Master Chef. */
 
 export const PHASES = ["prep", "preheat", "assembly", "cook", "rest"];
 

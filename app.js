@@ -19,6 +19,7 @@ import { PASTE_FORMAT_GUIDE, parseRecipes } from "./parser.js";
 import { SAMPLE_MENUS, loadSampleMenu } from "./samples.js";
 import { createVoiceController, recognitionSupported, speak, stopSpeaking, ttsSupported } from "./speech.js";
 import { DEFAULT_SETTINGS, loadState, saveState } from "./storage.js";
+import { renderStageGraphic, snapshotAllDishes, STAGES } from "./stage-graphics.js";
 import { computeTimeline, earliestServeTime } from "./timeline.js";
 
 const state = {
@@ -40,6 +41,8 @@ const state = {
   wakeLock: null,
   voice: null,
   ingredientsOpen: false,
+  showGreeted: false,
+  viewStage: "prep",
 };
 
 const els = {};
@@ -345,10 +348,10 @@ function renderTimeline() {
       <div class="stat-card"><span class="muted">Mise deadline</span><strong>${formatClock(timeline.miseDeadline)}</strong></div>`
     : "";
 
-  renderGantt(timeline);
   els.timelineList.innerHTML = timeline.events
     .map(
-      (event) => `<li class="timeline-item">
+      (event, index) => `<li class="timeline-item">
+        <div class="cue-number">${String(index + 1).padStart(2, "0")}</div>
         <div><strong>${formatClock(event.start)}</strong><div class="muted">${formatClock(event.end)}</div></div>
         <div>
           <span class="dish-badge" style="background:${escapeHtml(event.color)};color:white">${escapeHtml(event.recipeName)}</span>
@@ -358,51 +361,7 @@ function renderTimeline() {
         </div>
       </li>`
     )
-    .join("");
-}
-
-function renderGantt(timeline) {
-  if (!timeline.events.length) {
-    els.gantt.innerHTML = `<p class="muted">The swimlane chart appears after recipes and a serve time are set.</p>`;
-    return;
-  }
-  const start = timeline.mealStart.getTime();
-  const end = timeline.serveTime.getTime();
-  const span = Math.max(1, end - start);
-  const misePct = timeline.miseDeadline ? ((timeline.miseDeadline.getTime() - start) / span) * 100 : 0;
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
-    .map((part) => `<span>${formatClock(new Date(start + span * part))}</span>`)
-    .join("");
-
-  els.gantt.innerHTML = `
-    <div class="gantt-scale"><div></div><div class="preset-row" style="justify-content:space-between">${ticks}</div></div>
-    ${timeline.dishes
-      .map((dish) => {
-        const workBars = dish.steps
-          .filter((step) => step.phase !== "preheat")
-          .map((step) => ganttBar(step, start, span, dish.color))
-          .join("");
-        const preheatBars = dish.steps
-          .filter((step) => step.phase === "preheat")
-          .map((step) => ganttBar(step, start, span, "#8c3f18"))
-          .join("");
-        return `<div class="gantt-row">
-          <strong>${escapeHtml(dish.recipeName)}</strong>
-          <div class="gantt-lanes">
-            <div class="gantt-track"><div class="gantt-mise" style="width:${Math.max(0, misePct)}%"></div>${workBars}</div>
-            ${preheatBars ? `<div class="gantt-track gantt-track-preheat">${preheatBars}</div>` : ""}
-          </div>
-        </div>`;
-      })
-      .join("")}`;
-}
-
-function ganttBar(step, start, span, color) {
-  const left = ((step.start.getTime() - start) / span) * 100;
-  const width = Math.max(1.8, ((step.end.getTime() - step.start.getTime()) / span) * 100);
-  const short = { prep: "Prep", preheat: "Heat", assembly: "Asm", cook: "Cook", rest: "Rest" };
-  const label = width >= 3.2 ? short[step.phase] || step.phase : "";
-  return `<div class="gantt-bar" style="left:${left}%;width:${width}%;background:${escapeHtml(color)}" title="${escapeHtml(step.phase + ": " + step.instruction)}">${label}</div>`;
+    .join("") || `<li class="timeline-item">Load a menu to print the run of show.</li>`;
 }
 
 function renderKitchen() {
@@ -424,15 +383,23 @@ function renderKitchen() {
   els.cookDishBadge.textContent = event.recipeName;
   els.cookDishBadge.style.background = event.color;
   els.cookDishBadge.style.color = "white";
-  els.cookPhaseBadge.textContent = event.phase;
+  state.viewStage = event.phase;
+  els.cookPhaseBadge.textContent = event.phase.toUpperCase();
   els.cookPhaseBadge.className = `phase-badge phase-${event.phase}`;
   els.cookEffortBadge.textContent = event.active ? "Hands-on" : "Unattended";
   els.cookStepTime.textContent = `${formatClock(event.start)} – ${formatClock(event.end)} · ${formatDuration(event.durationMinutes)}`;
   els.cookStepText.textContent = event.instruction;
-  els.ttsToggle.textContent = state.settings.ttsEnabled ? "TTS on" : "TTS off";
-  els.voiceToggle.textContent = state.settings.voiceEnabled ? "Listening" : "Listen";
-  els.wakeToggle.textContent = state.settings.wakeLock ? "Wake lock on" : "Wake lock";
+  els.ttsToggle.textContent = state.settings.ttsEnabled ? "TTS" : "MUTE";
+  els.voiceToggle.textContent = state.settings.voiceEnabled ? "LIVE" : "MIC";
+  els.wakeToggle.textContent = state.settings.wakeLock ? "LIT" : "LAMP";
   els.timerPause.textContent = state.timer.running ? "Pause" : "Resume";
+  const hold = document.getElementById("tv-timer-pause");
+  if (hold) hold.textContent = state.timer.running ? "HOLD" : "ROLL";
+  renderStagePills(event.phase);
+  const liveNow = new Date();
+  const graphicTime = liveNow > event.start && liveNow < event.end ? liveNow : event.start;
+  els.stageGraphic.innerHTML = renderStageGraphic(timeline, event.phase, graphicTime);
+  renderDishStatus(timeline, event);
   els.timerDigits.textContent = formatTimer(state.timer.remainingMs);
   const timerPct = state.timer.durationMs
     ? Math.max(0, 100 - (state.timer.remainingMs / state.timer.durationMs) * 100)
@@ -475,6 +442,41 @@ function renderKitchen() {
     .slice(state.cookIndex + 1, state.cookIndex + 6)
     .map((step) => `<li><strong>${formatClock(step.start)}</strong> · ${escapeHtml(step.recipeName)} · ${step.phase} — ${escapeHtml(step.instruction)}</li>`)
     .join("") || "<li>Last step. Plate and serve.</li>";
+}
+
+function renderStagePills(activeStage) {
+  els.stagePills.innerHTML = STAGES.map(
+    (stage) => `<button type="button" class="stage-pill ${stage.id === activeStage ? "is-active" : ""}" data-stage="${stage.id}">${stage.label}</button>`
+  ).join("");
+  els.stagePills.querySelectorAll("[data-stage]").forEach((button) => {
+    button.addEventListener("click", () => jumpToStage(button.dataset.stage));
+  });
+}
+
+function renderDishStatus(timeline, event) {
+  const snapshots = snapshotAllDishes(timeline, event.phase, event.start);
+  els.dishStatusStrip.innerHTML = snapshots
+    .map((item) => {
+      const live = timeline.events.find(
+        (step) => step.recipeId === item.dish.recipeId && step.start <= event.start && event.start < step.end
+      );
+      return `<article class="dish-bug" style="border-left-color:${escapeHtml(item.dish.color)}">
+        <span>${escapeHtml(item.dish.recipeName)}</span>
+        <strong>${live ? live.phase.toUpperCase() : item.status.toUpperCase()}</strong>
+        <div>${escapeHtml(live ? live.instruction : item.label)}</div>
+      </article>`;
+    })
+    .join("");
+}
+
+function jumpToStage(stage) {
+  const timeline = state.timeline || refreshTimeline();
+  const index = timeline.events.findIndex((event) => event.phase === stage);
+  if (index < 0) return;
+  state.cookIndex = index;
+  startTimerFor(timeline.events[index]);
+  narrateCurrent();
+  renderKitchen();
 }
 
 function renderParallel() {
@@ -542,7 +544,7 @@ function narrateCurrent() {
   if (!event) return;
   const effort = event.active ? "hands-on" : "unattended";
   speak(
-    `${event.recipeName}. ${event.phase} step. ${event.instruction}. ${formatDuration(event.durationMinutes)}. ${effort}.`,
+    `Iron Master Chef. ${event.recipeName}. ${event.phase} stage. ${event.instruction}. ${formatDuration(event.durationMinutes)}. ${effort}.`,
     { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled }
   );
 }
@@ -608,7 +610,7 @@ function goNext() {
     narrateCurrent();
     renderKitchen();
   } else {
-    speak("All steps complete. Time to serve.", { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
+    speak("Iron Master Chef. All cues complete. Time to serve.", { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
   }
 }
 
@@ -627,7 +629,16 @@ function enterKitchen() {
   if (state.timeline.events.length && !state.timer.stepId) {
     state.cookIndex = 0;
     startTimerFor(state.timeline.events[0]);
-    narrateCurrent();
+    if (!state.showGreeted) {
+      speak("Welcome to Iron Master Chef. The kitchen broadcast is live.", {
+        rate: state.settings.speechRate,
+        enabled: state.settings.ttsEnabled,
+      });
+      state.showGreeted = true;
+      setTimeout(() => narrateCurrent(), 2200);
+    } else {
+      narrateCurrent();
+    }
   }
   if (state.settings.wakeLock) requestWakeLock();
   renderKitchen();
@@ -669,7 +680,7 @@ function handleVoiceCommand(command) {
   if (command === "pause" && state.timer.running) togglePause();
   if (command === "resume" && !state.timer.running) togglePause();
   if (command === "time") {
-    speak(`It is ${formatClock(new Date())}. Target serve time is ${formatClock(state.serveTime)}.`, {
+    speak(`Iron Master Chef. It is ${formatClock(new Date())}. Target serve time is ${formatClock(state.serveTime)}.`, {
       rate: state.settings.speechRate,
       enabled: true,
     });
@@ -748,6 +759,7 @@ function bind() {
   els.cookBack.addEventListener("click", goBack);
   els.cookRepeat.addEventListener("click", narrateCurrent);
   els.timerPause.addEventListener("click", togglePause);
+  document.getElementById("tv-timer-pause")?.addEventListener("click", togglePause);
   els.timerPlus1.addEventListener("click", () => addTimerMinutes(1));
   els.timerPlus5.addEventListener("click", () => addTimerMinutes(5));
   els.timerReset.addEventListener("click", () => {
@@ -861,8 +873,10 @@ function cacheEls() {
     "serve-time",
     "timeline-warnings",
     "timeline-stats",
-    "gantt",
     "timeline-list",
+    "stage-pills",
+    "stage-graphic",
+    "dish-status-strip",
     "start-cook-from-timeline",
     "kitchen-now",
     "kitchen-serve",
@@ -916,7 +930,7 @@ function restore() {
   if (!ttsSupported()) els.ttsToggle.title = "Speech synthesis is not available in this browser.";
   if (!recognitionSupported()) {
     els.voiceStatus.textContent =
-      "Hands-free voice needs Web Speech Recognition. Giant tap targets and keyboard shortcuts still work.";
+      "Hands-free voice needs Web Speech Recognition. The television knobs and keyboard shortcuts still work.";
   }
 }
 

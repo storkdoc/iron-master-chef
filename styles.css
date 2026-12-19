@@ -175,36 +175,27 @@ textarea { resize: vertical; min-height: 220px; }
 .warning.ok { border-color: #b7d7c8; background: #f1faf5; color: var(--sage); }
 .warning button { margin-top: 0.5rem; }
 
-.gantt { overflow-x: auto; }
-.gantt-scale, .gantt-row { display: grid; grid-template-columns: 160px 1fr; gap: 0.6rem; align-items: center; margin-bottom: 0.55rem; }
-.gantt-lanes { display: grid; gap: 0.25rem; }
-.gantt-track {
-  position: relative;
-  height: 2.1rem;
-  background: #f3e8d8;
-  border-radius: 10px;
+.cue-panel { background: #1b140f; color: #fff4dc; border-color: #6b4a2d; }
+.cue-panel .muted { color: #d8c3a4; }
+.cue-panel .phase-badge,
+.cue-panel .effort-badge {
+  background: #3a2d1c;
+  color: #ffe7c2;
 }
-.gantt-track-preheat { height: 1.35rem; background: #f6e4d4; }
-.gantt-bar {
-  position: absolute;
-  top: 0.28rem;
-  height: 1.55rem;
-  border-radius: 8px;
-  color: white;
-  font-size: 0.68rem;
-  padding: 0.22rem 0.16rem;
-  overflow: hidden;
-  white-space: nowrap;
+.cue-sheet { list-style: none; padding: 0; margin: 0; }
+.timeline-item {
+  display: grid;
+  grid-template-columns: 4.2rem 7.5rem 1fr;
+  gap: 0.7rem;
+  background: #261b14;
+  border-color: #6b4a2d;
+  color: #fff4dc;
 }
-.gantt-mise {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: rgba(47, 107, 90, 0.12);
-  border-right: 2px dashed var(--sage);
+.cue-number {
+  font-family: ui-monospace, monospace;
+  color: #e2b15a;
+  font-size: 1.1rem;
 }
-
-.timeline-item { display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.7rem; }
 .phase-badge, .effort-badge, .dish-badge {
   display: inline-flex;
   align-items: center;
@@ -221,85 +212,275 @@ textarea { resize: vertical; min-height: 220px; }
 .phase-rest { background: #d7e6d8; }
 
 body.kitchen-mode {
-  background: #0d0c0b;
+  background:
+    radial-gradient(circle at top, rgba(196, 146, 42, 0.12), transparent 30%),
+    #1a120c;
   color: #fff7ea;
 }
 body.kitchen-mode .topbar { display: none; }
-body.kitchen-mode main { max-width: none; padding: 0; margin: 0; }
-.kitchen-view { min-height: 100vh; }
-.kitchen-shell {
-  min-height: 100vh;
-  padding: 1rem 1rem 1.4rem;
-  background:
-    radial-gradient(circle at top, rgba(196, 146, 42, 0.16), transparent 32%),
-    #0d0c0b;
+body.kitchen-mode { overflow-x: hidden; }
+body.kitchen-mode main { max-width: none; padding: 0.6rem; margin: 0; }
+.tv-set, .tv-cabinet, .tv-bezel, .tv-screen, .stage-graphic, .stage-svg, .broadcast-main, .stage-pills {
+  max-width: 100%;
+  min-width: 0;
 }
-.kitchen-kicker { text-transform: uppercase; letter-spacing: 0.14em; color: #e2b15a; margin: 0; }
-.kitchen-top h2 { font-size: clamp(1.55rem, 3.4vw, 2.2rem); }
-.kitchen-clocks { gap: 1rem; }
-.kitchen-clocks div { min-width: 5.5rem; }
-.kitchen-clocks span { display: block; color: #cbbba6; font-size: 0.85rem; }
-.kitchen-clocks strong { font-size: 1.5rem; }
-.kitchen-track { height: 0.9rem; background: #2a241e; }
-.kitchen-progress p { color: #d8c7b0; }
-.kitchen-empty { padding: 3rem 1rem; text-align: center; font-size: 1.3rem; }
-.kitchen-main {
+.kitchen-view { min-height: 100vh; }
+.tv-room { min-height: calc(100vh - 1.2rem); }
+.tv-set {
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.tv-cabinet {
   display: grid;
-  grid-template-columns: 1.4fr 0.9fr;
-  gap: 0.85rem;
+  grid-template-columns: 1fr 148px;
+  gap: 0;
+  padding: 18px 16px 12px;
+  border-radius: 28px 28px 10px 10px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 2px, transparent 2px 7px),
+    linear-gradient(180deg, #8a5a32 0%, #5c351c 42%, #3d2212 100%);
+  box-shadow:
+    inset 0 0 0 3px #c4a574,
+    inset 0 0 0 8px #4a2a16,
+    0 24px 50px rgba(0,0,0,0.45);
+}
+.tv-bezel {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 28px;
+  background: linear-gradient(180deg, #2a2118, #120d09);
+  box-shadow: inset 0 0 0 4px #6b4a2d, inset 0 0 30px rgba(0,0,0,0.6);
+}
+.tv-screen {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  padding: 0.75rem 0.9rem 0.9rem;
+  border-radius: 22px / 28px;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(90, 140, 110, 0.16), transparent 42%),
+    #10140f;
+  box-shadow: inset 0 0 40px rgba(0,0,0,0.55);
+  color: #fff6e4;
+}
+.crt-scanlines, .crt-vignette {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+.crt-scanlines {
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(255,255,255,0.035) 0 1px,
+    transparent 1px 3px
+  );
+  mix-blend-mode: soft-light;
+}
+.crt-vignette {
+  box-shadow: inset 0 0 80px rgba(0,0,0,0.45);
+  border-radius: 22px / 28px;
+}
+.tv-screen > *:not(.crt-scanlines):not(.crt-vignette) { position: relative; z-index: 2; }
+.broadcast-top, .kitchen-clocks, .stage-pills, .broadcast-main, .timer-actions, .chyron {
+  display: flex;
+  gap: 0.7rem;
+}
+.broadcast-top { justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+.broadcast-top h2 {
+  margin: 0;
+  letter-spacing: 0.08em;
+  font-size: clamp(1.4rem, 3vw, 2.1rem);
+  color: #ffe7b0;
+  text-shadow: 0 0 12px rgba(226, 177, 90, 0.45);
+}
+.on-air {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.25rem;
+  color: #ff5a4a;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.on-air span {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: #ff3b2f;
+  box-shadow: 0 0 10px #ff3b2f;
+}
+.kitchen-clocks div { min-width: 5.2rem; }
+.kitchen-clocks span { display: block; color: #cbbba6; font-size: 0.8rem; }
+.kitchen-clocks strong { font-size: 1.35rem; }
+.stage-pills { display: flex; flex-wrap: wrap; margin: 0.7rem 0; overflow: visible; }
+.stage-pill {
+  border: 1px solid #6b4a2d;
+  background: #1c1610;
+  color: #ffe7c2;
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  letter-spacing: 0.06em;
+}
+.stage-pill.is-active {
+  background: #e2b15a;
+  color: #1a120c;
+  border-color: #e2b15a;
+}
+.kitchen-track { height: 0.8rem; background: #2a241e; }
+.kitchen-progress p { color: #d8c7b0; margin: 0.3rem 0 0.6rem; }
+.kitchen-empty { padding: 3rem 1rem; text-align: center; font-size: 1.3rem; }
+.stage-graphic { margin: 0.4rem 0 0.8rem; }
+.stage-board {
+  background: #140e0a;
+  border: 1px solid #5a4330;
+  border-radius: 16px;
+  padding: 0.75rem;
+}
+.stage-board header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  align-items: baseline;
+  margin-bottom: 0.55rem;
+}
+.stage-board h3 { margin: 0; color: #fff4dc; font-size: 1.05rem; }
+.stage-board header p { margin: 0; color: #e2b15a; font-size: 0.78rem; letter-spacing: 0.08em; }
+.station-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+.station-card {
+  background: #241910;
+  border: 2px solid #6b4a2d;
+  border-radius: 12px;
+  padding: 0.45rem 0.55rem 0.55rem;
+  min-width: 0;
+}
+.station-card svg { width: 100%; height: 64px; display: block; }
+.station-card strong { display: block; color: #fff6e4; font-size: 0.95rem; }
+.station-card span { color: #e2b15a; font-size: 0.78rem; letter-spacing: 0.08em; }
+.station-card p { margin: 0.2rem 0 0; color: #d8c7b0; font-size: 0.78rem; line-height: 1.3; }
+.station-card.status-active { box-shadow: 0 0 0 1px #e2b15a inset; }
+.station-card.status-waiting, .station-card.status-none { opacity: 0.78; }
+.broadcast-main {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 0.8rem;
 }
 .current-step, .timer-panel, .parallel-panel, .upcoming-panel {
-  background: #171411;
-  border: 1px solid #3a3128;
-  border-radius: 22px;
-  padding: 1.1rem;
-  margin: 0.85rem 0;
+  background: rgba(16, 14, 10, 0.82);
+  border: 1px solid #5a4330;
+  border-radius: 16px;
+  padding: 0.9rem;
+  margin: 0.55rem 0;
+}
+.chyron { flex-wrap: wrap; align-items: center; }
+.chyron .dish-badge, .chyron .phase-badge, .chyron .effort-badge {
+  border-radius: 4px;
+  padding: 0.28rem 0.6rem;
+  font-weight: 700;
 }
 .cook-step-text {
-  font-size: clamp(1.8rem, 5vw, 3.1rem);
+  font-size: clamp(1.4rem, 3.1vw, 2.2rem);
   line-height: 1.2;
   font-family: var(--display);
+  color: #fff8ea;
 }
-.cook-step-time { color: #e2b15a; font-size: 1.2rem; }
+.cook-step-time { color: #e2b15a; font-size: 1.1rem; }
+.timer-label { letter-spacing: 0.12em; text-transform: uppercase; color: #e2b15a; }
 .timer-digits {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: clamp(3.4rem, 12vw, 6.5rem);
+  font-size: clamp(2.8rem, 8vw, 5.2rem);
   letter-spacing: 0.04em;
   line-height: 1;
   margin: 0.3rem 0 0.7rem;
+  color: #f4ffe8;
+  text-shadow: 0 0 16px rgba(180, 255, 190, 0.25);
 }
 .timer-fill { background: linear-gradient(90deg, #e2b15a, #f0d7a2); }
-.parallel-strip { display: flex; gap: 0.7rem; overflow-x: auto; }
-.parallel-card {
-  min-width: 180px;
+.timer-actions { flex-wrap: wrap; }
+.parallel-strip { display: flex; gap: 0.7rem; overflow-x: auto; margin-top: 0.45rem; }
+.parallel-card, .dish-bug {
+  min-width: 168px;
   background: #221c17;
-  border-radius: 16px;
-  padding: 0.8rem;
+  border-radius: 12px;
+  padding: 0.7rem;
+  border-left: 5px solid #e2b15a;
 }
-.parallel-card strong { display: block; font-size: 1.6rem; font-family: ui-monospace, monospace; }
+.parallel-card strong, .dish-bug strong { display: block; font-size: 1.25rem; font-family: ui-monospace, monospace; }
 .upcoming-list { padding-left: 1.2rem; }
-.upcoming-list li { margin-bottom: 0.55rem; font-size: 1.15rem; }
+.upcoming-list li { margin-bottom: 0.45rem; font-size: 1.05rem; }
 .cook-mise { margin-top: 0.8rem; display: grid; gap: 0.4rem; }
-.cook-mise label { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 1.2rem; }
+.cook-mise label { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 1.1rem; }
 body.kitchen-mode .phase-badge,
 body.kitchen-mode .effort-badge {
   background: #3a2d1c;
   color: #ffe7c2;
 }
-.kitchen-controls {
+.tv-side-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.6rem 0.4rem 0.8rem;
   position: sticky;
-  bottom: 0;
-  padding: 0.7rem 0 0.2rem;
-  background: linear-gradient(180deg, transparent, #0d0c0b 28%);
+  top: 0.6rem;
+  align-self: start;
 }
-.kitchen-controls .btn, .kitchen-controls .rate-control {
-  background: #221c17;
-  color: #fff7ea;
-  border-color: #4a3d31;
+.speaker-grille {
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #1a120c 1.4px, transparent 1.6px) 0 0 / 8px 8px,
+    #3a2416;
+  box-shadow: inset 0 0 0 4px #c4a574, inset 0 0 16px rgba(0,0,0,0.5);
+  margin-bottom: 0.3rem;
 }
-.kitchen-controls .btn-primary { background: #e2b15a; color: #1a120c; border-color: #e2b15a; }
-.voice-status { color: #d8c7b0; margin-top: 0.7rem; }
-.rate-control { display: flex; align-items: center; gap: 0.4rem; }
+.panel-label {
+  margin: 0.25rem 0 0;
+  color: #f0d7a2;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+}
+.tv-knob {
+  width: 92px;
+  min-height: 42px;
+  border-radius: 10px;
+  border: 2px solid #c4a574;
+  background: linear-gradient(180deg, #6a4328, #3a2214);
+  color: #fff4dc;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  box-shadow: 0 3px 0 #1a100a;
+}
+.tv-knob-hot { background: linear-gradient(180deg, #d7a24a, #9a6420); color: #1a120c; }
+.tv-dial {
+  display: grid;
+  gap: 0.2rem;
+  color: #f0d7a2;
+  font-size: 0.7rem;
+  width: 92px;
+}
+.tv-chin {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.55rem 1.2rem 0.8rem;
+  background: linear-gradient(180deg, #4a2a16, #2c180e);
+  border-radius: 0 0 18px 18px;
+  color: #f0d7a2;
+  letter-spacing: 0.12em;
+  font-size: 0.82rem;
+}
+.voice-status { color: #d8c7b0; margin: 0.7rem auto 0; max-width: 1280px; }
+.kitchen-view .btn {
+  background: #2a2118;
+  color: #fff6e4;
+  border-color: #6b4a2d;
+}
+.kitchen-view .btn-primary { background: #e2b15a; color: #1a120c; border-color: #e2b15a; }
 
 @media (max-width: 900px) {
   .topbar, .split, .mise-edit-grid, .mise-columns, .stats-row, .step-row, .timeline-item {
@@ -315,26 +496,29 @@ body.kitchen-mode .effort-badge {
   .tab-full { display: none; }
   .tab-short { display: inline; }
   .recipe-card-head, .recipe-meta { display: grid; }
-  .gantt { overflow-x: auto; }
-  .gantt-scale, .gantt-row { grid-template-columns: 140px 1fr; min-width: 780px; }
-  .kitchen-main { grid-template-columns: 1fr; }
-  .kitchen-top h2 { font-size: 1.55rem; }
-  .cook-step-text { font-size: 1.55rem; }
-  .timer-digits { font-size: 3.2rem; }
-  .btn-xl { min-height: 2.55rem; min-width: 5.4rem; font-size: 0.95rem; padding: 0.45rem 0.7rem; }
-  .kitchen-controls {
-    position: fixed;
-    left: 0;
-    right: 0;
+  .timeline-item { grid-template-columns: 1fr; }
+  .tv-cabinet { grid-template-columns: 1fr; padding: 12px; }
+  .tv-side-panel {
+    position: sticky;
     bottom: 0;
-    padding: 0.4rem 0.6rem 0.55rem;
-    gap: 0.4rem;
-    background: #0d0c0b;
-    border-top: 1px solid #3a3128;
+    top: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 0.55rem 0.2rem 0.35rem;
+    background: linear-gradient(180deg, #5c351c, #3d2212);
+    z-index: 5;
   }
-  .kitchen-controls .btn-xl { min-height: 2.4rem; }
-  .timer-panel { padding: 0.8rem; }
-  .timer-actions .btn-xl { min-width: 4.6rem; }
-  .kitchen-shell { padding-bottom: 11.5rem; }
-  .current-step, .timer-panel, .parallel-panel, .upcoming-panel { margin: 0.55rem 0; }
+  .station-card svg { height: 44px; }
+  .station-card strong { font-size: 0.88rem; }
+  .station-card p { display: none; }
+  .tv-knob { width: 74px; min-height: 34px; font-size: 0.75rem; }
+  .speaker-grille { width: 42px; height: 42px; }
+  .tv-side-panel { gap: 0.28rem; }
+  .speaker-grille { width: 54px; height: 54px; }
+  .broadcast-main { grid-template-columns: 1fr; }
+  .cook-step-text { font-size: 1.45rem; }
+  .timer-digits { font-size: 3rem; }
+  .btn-xl { min-height: 2.55rem; min-width: 5.4rem; font-size: 0.95rem; padding: 0.45rem 0.7rem; }
+  .tv-screen { min-height: 0; padding: 0.7rem; }
 }
