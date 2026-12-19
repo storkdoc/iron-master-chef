@@ -1,6 +1,7 @@
 /** One-click sample dinner menus for Iron Master Chef. */
 
 import { DISH_COLORS, emptyCheckItem, emptyRecipe, emptyStep, uid } from "./model.js";
+import { PHOTOS } from "./photos.js";
 
 function item(text) {
   return emptyCheckItem(text);
@@ -36,6 +37,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Herb Roast Chicken",
           course: "Main",
+          imageUrl: PHOTOS.sundayRoast,
           ovenTemp: 425,
           ovenUnit: "F",
           preheatLeadMinutes: 15,
@@ -69,6 +71,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Crispy Roast Potatoes",
           course: "Side",
+          imageUrl: PHOTOS.sundayRoast,
           ovenTemp: 425,
           ovenUnit: "F",
           preheatLeadMinutes: 15,
@@ -98,6 +101,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Honey Glazed Carrots",
           course: "Side",
+          imageUrl: PHOTOS.recipeHero,
           ingredients: [
             "1.5 lb carrots, peeled",
             "2 tbsp butter",
@@ -120,6 +124,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Pan Gravy",
           course: "Sauce",
+          imageUrl: PHOTOS.sundayRoast,
           ingredients: [
             "Chicken pan drippings",
             "2 tbsp butter",
@@ -149,6 +154,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Spaghetti Marinara",
           course: "Main",
+          imageUrl: PHOTOS.weeknightItalian,
           ingredients: [
             "12 oz spaghetti",
             "2 tbsp olive oil",
@@ -177,6 +183,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Garlic Bread",
           course: "Bread",
+          imageUrl: PHOTOS.weeknightItalian,
           ovenTemp: 400,
           ovenUnit: "F",
           preheatLeadMinutes: 12,
@@ -205,6 +212,7 @@ export const SAMPLE_MENUS = {
         {
           name: "Weeknight Caesar",
           course: "Salad",
+          imageUrl: PHOTOS.mise,
           ingredients: [
             "1 romaine heart, chopped",
             "2 tbsp mayonnaise",

@@ -2,8 +2,35 @@ import assert from "node:assert/strict";
 import { parseOven, parseRecipes, parseDurationMinutes, parseRecipeCards } from "../parser.js";
 import { loadSampleMenu } from "../samples.js";
 import { computeTimeline, earliestServeTime } from "../timeline.js";
-import { allMiseCounts, recipeDurationMinutes } from "../model.js";
+import {
+  addCheckItemToRecipe,
+  addStepToRecipe,
+  allMiseCounts,
+  collectIngredientRows,
+  emptyRecipe,
+  recipeDurationMinutes,
+  removeCheckItemFromRecipe,
+  removeStepFromRecipe,
+} from "../model.js";
 import { TV_STAGES, nextStageId, prevStageId, stageFromKey, stageIndex, detentAngle } from "../channels.js";
+import {
+  detectUrlKind,
+  extractRecipeTextFromReader,
+  formulateRecipeFromText,
+  isYoutubeUrl,
+  recipeTextFromJsonLd,
+} from "../importer.js";
+import { deleteMeal, listSavedMeals, loadMeal, saveMeal, snapshotMeal, suggestMealName } from "../meals.js";
+import { PHOTOS, photoForMeal, photoForRecipe } from "../photos.js";
+
+if (typeof globalThis.localStorage === "undefined") {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  };
+}
 
 let passed = 0;
 function test(name, fn) {
@@ -171,22 +198,123 @@ test("duration parser handles hours, ranges, and fractions", () => {
 test("stage dial switches through every broadcast channel", () => {
   assert.deepEqual(
     TV_STAGES.map((stage) => stage.label),
-    ["PLAN", "MISE", "PREP", "PREHEAT", "ASSEMBLE", "COOK", "REST"]
+    ["RECIPES", "INGREDIENTS", "PLAN", "MISE", "PREP", "PREHEAT", "ASSEMBLE", "COOK", "REST"]
   );
-  assert.equal(stageFromKey("1"), "plan");
-  assert.equal(stageFromKey("7"), "rest");
+  assert.equal(stageFromKey("1"), "recipes");
+  assert.equal(stageFromKey("2"), "ingredients");
+  assert.equal(stageFromKey("9"), "rest");
+  assert.equal(nextStageId("recipes"), "ingredients");
   assert.equal(nextStageId("plan"), "mise");
   assert.equal(nextStageId("assembly"), "cook");
   assert.equal(prevStageId("cook"), "assembly");
-  assert.equal(stageIndex("rest"), 6);
-  assert.ok(detentAngle(0) < detentAngle(6));
-  let stage = "plan";
+  assert.equal(stageIndex("rest"), 8);
+  assert.ok(detentAngle(0) < detentAngle(8));
+  let stage = "recipes";
   const seen = [stage];
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     stage = nextStageId(stage);
     seen.push(stage);
   }
-  assert.deepEqual(seen, ["plan", "mise", "prep", "preheat", "assembly", "cook", "rest"]);
+  assert.deepEqual(seen, ["recipes", "ingredients", "plan", "mise", "prep", "preheat", "assembly", "cook", "rest"]);
+});
+
+test("URL detection separates YouTube links from recipe pages", () => {
+  assert.equal(detectUrlKind("https://www.youtube.com/watch?v=1IszT_guI08").kind, "youtube");
+  assert.equal(detectUrlKind("https://youtu.be/1IszT_guI08").kind, "youtube");
+  assert.equal(detectUrlKind("https://www.youtube.com/shorts/1IszT_guI08").kind, "youtube");
+  assert.equal(detectUrlKind("bbcgoodfood.com/recipes/classic-lasagne").kind, "web");
+  assert.equal(detectUrlKind("not a url").kind, "invalid");
+  assert.equal(isYoutubeUrl("https://example.com/recipe"), false);
+});
+
+test("reader markdown and JSON-LD formulate a complete recipe card", () => {
+  const markdown = `Title: Skillet Chicken
+Markdown Content:
+Skillet Chicken
+Ingredients:
+- 4 chicken thighs
+- 1 tbsp olive oil
+- 2 garlic cloves
+
+Directions:
+Season the chicken.
+Sear for 8 minutes.
+Rest 5 minutes.`;
+  const extracted = extractRecipeTextFromReader(markdown, "Skillet Chicken");
+  assert.match(extracted.text, /chicken thighs/i);
+  const fromMarkdown = formulateRecipeFromText(extracted.text, { name: extracted.title, sourceUrl: "https://example.com/skillet" });
+  assert.match(fromMarkdown.name, /Skillet Chicken/i);
+  assert.ok(fromMarkdown.ingredients.some((item) => /chicken thighs/i.test(item.text)));
+  assert.ok(fromMarkdown.steps.length >= 1);
+  assert.equal(fromMarkdown.sourceUrl, "https://example.com/skillet");
+
+  const jsonLd = {
+    data: {
+      title: "Easy classic lasagne",
+      ldJson: {
+        "@type": "Recipe",
+        name: "Easy classic lasagne",
+        recipeIngredient: ["1 tbsp olive oil", "500g beef mince", "125g mozzarella"],
+        recipeInstructions: [
+          { "@type": "HowToStep", text: "Brown the mince for 6 minutes." },
+          { "@type": "HowToStep", text: "Bake for 25 minutes." },
+        ],
+        cookTime: "PT1H",
+      },
+    },
+  };
+  const fromLd = extractRecipeTextFromReader(jsonLd);
+  assert.equal(fromLd.source, "jsonld");
+  assert.match(recipeTextFromJsonLd(jsonLd.data.ldJson), /beef mince/);
+  const lasagna = formulateRecipeFromText(fromLd.text, { name: fromLd.title });
+  assert.equal(lasagna.name, "Easy classic lasagne");
+  assert.ok(lasagna.ingredients.some((item) => /mozzarella/i.test(item.text)));
+});
+
+test("+ Next Item and Delete update ingredients, steps, and recipe cards", () => {
+  const recipe = emptyRecipe({ name: "Test Pan", ingredients: [], steps: [] });
+  addCheckItemToRecipe(recipe, "ingredients", "2 lemons");
+  addCheckItemToRecipe(recipe, "ingredients", "1 tsp salt");
+  addStepToRecipe(recipe, "Juice the lemons");
+  assert.equal(collectIngredientRows([recipe]).length, 2);
+  removeCheckItemFromRecipe(recipe, "ingredients", recipe.ingredients[0].id);
+  assert.equal(recipe.ingredients.length, 1);
+  assert.equal(recipe.ingredients[0].text, "1 tsp salt");
+  const stepId = recipe.steps[0].id;
+  removeStepFromRecipe(recipe, stepId);
+  assert.equal(recipe.steps.length, 0);
+  const menu = [recipe, emptyRecipe({ name: "Second dish" })].filter((entry) => entry.id !== recipe.id);
+  assert.equal(menu.length, 1);
+  assert.equal(menu[0].name, "Second dish");
+});
+
+test("saved meals persist, load, and delete from the library", () => {
+  localStorage.removeItem("iron-master-chef-meals-v1");
+  const recipes = loadSampleMenu("sundayRoast");
+  assert.equal(suggestMealName(recipes, "sundayRoast"), "Sunday Roast Dinner");
+  const saved = saveMeal(
+    snapshotMeal({
+      name: "Sunday Roast Dinner",
+      recipes,
+      serveTime: "2026-12-19T18:30:00.000Z",
+      sampleId: "sundayRoast",
+    })
+  );
+  assert.equal(listSavedMeals().length, 1);
+  const loaded = loadMeal(saved.id);
+  assert.equal(loaded.name, "Sunday Roast Dinner");
+  assert.equal(loaded.recipes.length, 4);
+  assert.equal(loaded.sampleId, "sundayRoast");
+  deleteMeal(saved.id);
+  assert.equal(listSavedMeals().length, 0);
+});
+
+test("photoreal meal and recipe photos resolve without cartoon fallbacks", () => {
+  assert.equal(photoForMeal("sundayRoast", []), PHOTOS.sundayRoast);
+  assert.equal(photoForMeal("weeknightItalian", []), PHOTOS.weeknightItalian);
+  assert.equal(photoForRecipe({ name: "Herb Roast Chicken", course: "Main" }, "sundayRoast"), PHOTOS.sundayRoast);
+  assert.equal(photoForRecipe({ name: "Custom skillet steak", course: "Main" }), PHOTOS.recipeHero);
+  assert.equal(photoForRecipe({ name: "Imported", imageUrl: "https://i.ytimg.com/vi/abc/hqdefault.jpg" }), "https://i.ytimg.com/vi/abc/hqdefault.jpg");
 });
 
 test("sample menus include mise tools and prep items", () => {

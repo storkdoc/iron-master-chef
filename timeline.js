@@ -117,6 +117,7 @@ function scheduleDish(recipe, serveTime) {
     recipeName: recipe.name,
     course: recipe.course,
     color: recipe.color,
+    imageUrl: recipe.imageUrl || null,
     start: dishStart,
     sequentialStart,
     end: cloneDate(serveTime),
