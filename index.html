@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2b2118" />
+    <meta name="description" content="Master Chef Sync — synchronized multi-recipe kitchen timeline, mise en place, and hands-free cook mode." />
+    <title>Master Chef Sync</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="alternate icon" href="favicon.ico" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">MCS</span>
+          <div>
+            <h1>Master Chef Sync</h1>
+            <p>Mise en place, synced timelines, and hands-free cooking</p>
+          </div>
+        </div>
+        <nav class="tabs" aria-label="Primary">
+          <button type="button" class="tab is-active" data-view="recipes">Recipes</button>
+          <button type="button" class="tab" data-view="mise"><span class="tab-full">Mise en Place</span><span class="tab-short">Mise</span></button>
+          <button type="button" class="tab" data-view="timeline">Timeline</button>
+          <button type="button" class="tab tab-cook" data-view="kitchen"><span class="tab-full">Live Cook Mode</span><span class="tab-short">Cook</span></button>
+        </nav>
+      </header>
+
+      <main>
+        <section id="view-recipes" class="view is-active" aria-labelledby="recipes-heading">
+          <div class="panel hero-panel">
+            <div>
+              <h2 id="recipes-heading">Build the menu</h2>
+              <p>Paste several recipes, load a sample dinner, or edit clean recipe cards. Mise items, oven lead time, and timed phases travel with every dish.</p>
+            </div>
+            <div class="sample-row">
+              <button type="button" class="btn btn-primary" id="load-sunday">Sunday Roast Dinner</button>
+              <button type="button" class="btn btn-primary" id="load-italian">Weeknight Italian</button>
+              <button type="button" class="btn" id="add-recipe">Add recipe card</button>
+              <button type="button" class="btn btn-ghost" id="clear-all">Clear menu</button>
+            </div>
+          </div>
+
+          <div class="split">
+            <section class="panel">
+              <div class="panel-head">
+                <h3>Paste recipes</h3>
+                <button type="button" class="btn btn-small" id="toggle-guide">Format guide</button>
+              </div>
+              <pre id="format-guide" class="guide" hidden></pre>
+              <textarea id="paste-input" rows="14" placeholder="Paste one or more recipes here. Separate dishes with --- or a blank line and a new title."></textarea>
+              <div class="row-actions">
+                <button type="button" class="btn btn-primary" id="parse-paste">Parse into recipe cards</button>
+                <span id="parse-status" class="muted"></span>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h3>Menu at a glance</h3>
+                <span id="menu-summary" class="muted">No recipes yet</span>
+              </div>
+              <div id="menu-glance" class="glance-list"></div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h3>Recipe cards</h3>
+              <p class="muted">Each card holds course, oven lead time, checkable mise items, and phased steps.</p>
+            </div>
+            <div id="recipe-cards" class="recipe-grid"></div>
+          </section>
+        </section>
+
+        <section id="view-mise" class="view" aria-labelledby="mise-heading">
+          <div class="panel hero-panel">
+            <div>
+              <h2 id="mise-heading">Mise en place</h2>
+              <p>Measure, chop, and stage everything before heat goes on. Check ingredients, tools, and prep items dish by dish or as one consolidated list.</p>
+            </div>
+            <div class="mise-hero-stats">
+              <div class="stat-block">
+                <span class="stat-label">Ready</span>
+                <strong id="mise-progress-label">0 / 0</strong>
+              </div>
+              <div class="progress-track" aria-hidden="true">
+                <div id="mise-progress-bar" class="progress-fill"></div>
+              </div>
+              <p id="mise-deadline" class="muted">Load a menu to see when heat starts.</p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div class="seg" role="tablist" aria-label="Mise view">
+                <button type="button" class="seg-btn is-active" data-mise-view="consolidated">Consolidated</button>
+                <button type="button" class="seg-btn" data-mise-view="perdish">Per dish</button>
+              </div>
+              <div class="row-actions">
+                <button type="button" class="btn btn-small" id="mise-check-all">Check all</button>
+                <button type="button" class="btn btn-small" id="mise-uncheck-all">Uncheck all</button>
+              </div>
+            </div>
+            <div id="mise-board"></div>
+          </div>
+        </section>
+
+        <section id="view-timeline" class="view" aria-labelledby="timeline-heading">
+          <div class="panel hero-panel">
+            <div>
+              <h2 id="timeline-heading">Synced master timeline</h2>
+              <p>Set one serve time. Every dish is backward-scheduled so the meal lands together, with oven preheat placed just before the first oven cook.</p>
+            </div>
+            <div class="serve-controls">
+              <label class="field">
+                <span>Target serve time</span>
+                <input type="time" id="serve-time" />
+              </label>
+              <div class="preset-row">
+                <button type="button" class="btn btn-small" data-preset="earliest">Earliest Possible</button>
+                <button type="button" class="btn btn-small" data-preset="60">+60 min</button>
+                <button type="button" class="btn btn-small" data-preset="90">+90 min</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="timeline-warnings" class="warning-stack"></div>
+
+          <div class="stats-row" id="timeline-stats"></div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h3>Dish swimlanes</h3>
+              <p class="muted">Color-coded Gantt overview across prep, preheat, assembly, cook, and rest.</p>
+            </div>
+            <div id="gantt" class="gantt"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h3>Chronological steps</h3>
+              <button type="button" class="btn btn-primary" id="start-cook-from-timeline">Start Live Cook Mode</button>
+            </div>
+            <ol id="timeline-list" class="timeline-list"></ol>
+          </section>
+        </section>
+
+        <section id="view-kitchen" class="view kitchen-view" aria-labelledby="kitchen-heading">
+          <div class="kitchen-shell">
+            <header class="kitchen-top">
+              <div>
+                <p class="kitchen-kicker">Live Cook Mode</p>
+                <h2 id="kitchen-heading">Hands-free service</h2>
+              </div>
+              <div class="kitchen-clocks">
+                <div><span>Now</span><strong id="kitchen-now">—</strong></div>
+                <div><span>Serve</span><strong id="kitchen-serve">—</strong></div>
+                <div><span>Mise</span><strong id="kitchen-mise">0/0</strong></div>
+              </div>
+            </header>
+
+            <div class="kitchen-progress">
+              <div class="progress-track kitchen-track">
+                <div id="kitchen-progress-bar" class="progress-fill"></div>
+              </div>
+              <p id="kitchen-progress-label">Step 0 of 0</p>
+            </div>
+
+            <div id="kitchen-empty" class="kitchen-empty">
+              <p>Load a menu and compute a timeline, then start cooking.</p>
+              <button type="button" class="btn btn-primary btn-xl" id="kitchen-goto-recipes">Go to recipes</button>
+            </div>
+
+            <div id="kitchen-stage" hidden>
+              <div class="kitchen-main">
+                <article class="current-step">
+                  <div class="badge-row">
+                    <span id="cook-dish-badge" class="dish-badge">Dish</span>
+                    <span id="cook-phase-badge" class="phase-badge">prep</span>
+                    <span id="cook-effort-badge" class="effort-badge">Hands-on</span>
+                  </div>
+                  <p id="cook-step-time" class="cook-step-time">—</p>
+                  <p id="cook-step-text" class="cook-step-text">—</p>
+                  <button type="button" class="btn btn-xl" id="toggle-ingredients">Show mise for this dish</button>
+                  <div id="cook-ingredients" class="cook-mise" hidden></div>
+                </article>
+
+                <section class="timer-panel">
+                  <p class="timer-label">Live countdown</p>
+                  <div id="timer-digits" class="timer-digits">00:00</div>
+                  <div class="progress-track kitchen-track">
+                    <div id="timer-bar" class="progress-fill timer-fill"></div>
+                  </div>
+                  <div class="timer-actions">
+                    <button type="button" class="btn btn-xl" id="timer-pause">Pause</button>
+                    <button type="button" class="btn btn-xl" id="timer-plus1">+1m</button>
+                    <button type="button" class="btn btn-xl" id="timer-plus5">+5m</button>
+                    <button type="button" class="btn btn-xl" id="timer-reset">Reset</button>
+                  </div>
+                </section>
+              </div>
+
+              <section class="parallel-panel">
+                <h3>Parallel timers</h3>
+                <div id="parallel-timers" class="parallel-strip"></div>
+              </section>
+
+              <section class="upcoming-panel">
+                <h3>Upcoming</h3>
+                <ol id="upcoming-steps" class="upcoming-list"></ol>
+              </section>
+            </div>
+
+            <footer class="kitchen-controls">
+              <button type="button" class="btn btn-xl" id="cook-back">Back</button>
+              <button type="button" class="btn btn-primary btn-xl" id="cook-next">Next step</button>
+              <button type="button" class="btn btn-xl" id="cook-repeat">Repeat</button>
+              <button type="button" class="btn btn-xl" id="tts-toggle">TTS on</button>
+              <label class="rate-control">Rate <input type="range" id="speech-rate" min="0.7" max="1.4" step="0.1" value="1" /></label>
+              <button type="button" class="btn btn-xl" id="voice-toggle">Listen</button>
+              <button type="button" class="btn btn-xl" id="wake-toggle">Wake lock</button>
+              <button type="button" class="btn btn-xl" id="exit-kitchen">Exit</button>
+            </footer>
+            <p id="voice-status" class="voice-status">Voice control idle. Shortcuts: Space or Right Arrow next, Left Arrow back, R repeat.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <template id="recipe-card-template">
+      <article class="recipe-card">
+        <header class="recipe-card-head">
+          <input class="recipe-name" type="text" aria-label="Recipe name" />
+          <select class="recipe-course" aria-label="Course type"></select>
+          <button type="button" class="btn btn-small btn-ghost recipe-delete">Remove</button>
+        </header>
+        <div class="recipe-meta">
+          <label>Oven °<input class="recipe-oven-temp" type="number" min="0" placeholder="425" /></label>
+          <label>Unit
+            <select class="recipe-oven-unit">
+              <option value="F">F</option>
+              <option value="C">C</option>
+            </select>
+          </label>
+          <label>Preheat lead (min)<input class="recipe-preheat" type="number" min="0" placeholder="15" /></label>
+        </div>
+        <div class="mise-edit-grid">
+          <div>
+            <h4>Ingredients</h4>
+            <div class="check-editor ingredients-editor"></div>
+            <button type="button" class="btn btn-small add-ingredient">Add ingredient</button>
+          </div>
+          <div>
+            <h4>Tools</h4>
+            <div class="check-editor tools-editor"></div>
+            <button type="button" class="btn btn-small add-tool">Add tool</button>
+          </div>
+          <div>
+            <h4>Prep items</h4>
+            <div class="check-editor prep-editor"></div>
+            <button type="button" class="btn btn-small add-prep">Add prep item</button>
+          </div>
+        </div>
+        <h4>Steps</h4>
+        <div class="steps-editor"></div>
+        <button type="button" class="btn btn-small add-step">Add step</button>
+      </article>
+    </template>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
