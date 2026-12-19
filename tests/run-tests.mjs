@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { parseRecipes } from "../parser.js";
+import { parseOven, parseRecipes, parseDurationMinutes, parseRecipeCards } from "../parser.js";
 import { loadSampleMenu } from "../samples.js";
 import { computeTimeline, earliestServeTime } from "../timeline.js";
 import { allMiseCounts, recipeDurationMinutes } from "../model.js";
+import { TV_STAGES, nextStageId, prevStageId, stageFromKey, stageIndex, detentAngle } from "../channels.js";
 
 let passed = 0;
 function test(name, fn) {
@@ -55,6 +56,44 @@ Steps:
 - [cook | 40 min | passive] Roast until crisp
 `;
 
+const MESSY_BULK = `
+Grandma's Weeknight Salmon
+Serves 4
+A simple tray bake.
+
+Ingredients
+2 salmon fillets
+1 tbsp olive oil
+1 lemon
+Salt and pepper
+
+Preheat oven to 400°F.
+Season the salmon and roast at 400 F for 12-14 minutes.
+Rest 5 minutes.
+
+Apple Notes Pasta
+Ingredients:
+- 12 oz spaghetti
+- 1 jar marinara
+- parmesan
+
+Directions:
+1. Boil salted water.
+2. Cook spaghetti for 10–12 mins.
+3. Toss with marinara and cheese.
+
+---
+
+Sheet Pan Broccoli
+Method:
+Preheat oven to 425 F.
+Toss broccoli with oil, about 1/2 hour? No, roast for 18 minutes.
+
+Ingredients:
+- 1 head broccoli
+- 2 tbsp olive oil
+`;
+
 test("parser extracts two recipes, mise items, oven, and phased steps", () => {
   const recipes = parseRecipes(PASTE);
   assert.equal(recipes.length, 2);
@@ -87,6 +126,67 @@ Steps:
 `);
   assert.equal(recipes.length, 2);
   assert.equal(recipes[1].course, "Salad");
+});
+
+test("messy real-world multi-recipe copy-paste parses three dishes", () => {
+  const recipes = parseRecipes(MESSY_BULK);
+  assert.ok(recipes.length >= 3, `expected 3+ recipes, got ${recipes.length}: ${recipes.map((recipe) => recipe.name).join(", ")}`);
+  assert.match(recipes[0].name, /Salmon/i);
+  assert.ok(recipes[0].ingredients.some((item) => /salmon/i.test(item.text)));
+  assert.ok(recipes[0].steps.length >= 2);
+  assert.ok(recipes.some((recipe) => /Pasta/i.test(recipe.name)));
+  assert.ok(recipes.some((recipe) => /Broccoli/i.test(recipe.name)));
+});
+
+test("recipe cards can be parsed one after another", () => {
+  const recipes = parseRecipeCards([
+    "Tomato Toast\nIngredients:\n- bread\nDirections:\nToast the bread for 4 minutes.",
+    "Olive Salad\nIngredients:\n- olives\nMethod:\nDress the olives.",
+    "Herb Rice\nIngredients:\n- rice\nInstructions:\nSimmer rice for 18 minutes.",
+  ]);
+  assert.equal(recipes.length, 3);
+});
+
+test("oven temp detection reads inline preheat and bake lines", () => {
+  assert.deepEqual(parseOven("Preheat oven to 400°F"), { ovenTemp: 400, ovenUnit: "F" });
+  assert.deepEqual(parseOven("bake at 375 F for 25-30 minutes"), { ovenTemp: 375, ovenUnit: "F" });
+  const recipes = parseRecipes(MESSY_BULK);
+  const salmon = recipes.find((recipe) => /Salmon/i.test(recipe.name));
+  const broccoli = recipes.find((recipe) => /Broccoli/i.test(recipe.name));
+  assert.equal(salmon.ovenTemp, 400);
+  assert.equal(broccoli.ovenTemp, 425);
+});
+
+test("duration parser handles hours, ranges, and fractions", () => {
+  assert.equal(parseDurationMinutes("1 hr 15 min"), 75);
+  assert.equal(parseDurationMinutes("10–12 mins"), 12);
+  assert.equal(parseDurationMinutes("1/2 hour"), 30);
+  const recipes = parseRecipes(MESSY_BULK);
+  const salmon = recipes.find((recipe) => /Salmon/i.test(recipe.name));
+  const roast = salmon.steps.find((step) => /roast|bake/i.test(step.instruction) || step.phase === "cook");
+  assert.ok(roast);
+  assert.ok(roast.durationMinutes >= 12);
+});
+
+test("stage dial switches through every broadcast channel", () => {
+  assert.deepEqual(
+    TV_STAGES.map((stage) => stage.label),
+    ["PLAN", "MISE", "PREP", "PREHEAT", "ASSEMBLE", "COOK", "REST"]
+  );
+  assert.equal(stageFromKey("1"), "plan");
+  assert.equal(stageFromKey("7"), "rest");
+  assert.equal(nextStageId("plan"), "mise");
+  assert.equal(nextStageId("assembly"), "cook");
+  assert.equal(prevStageId("cook"), "assembly");
+  assert.equal(stageIndex("rest"), 6);
+  assert.ok(detentAngle(0) < detentAngle(6));
+  let stage = "plan";
+  const seen = [stage];
+  for (let i = 0; i < 6; i += 1) {
+    stage = nextStageId(stage);
+    seen.push(stage);
+  }
+  assert.deepEqual(seen, ["plan", "mise", "prep", "preheat", "assembly", "cook", "rest"]);
 });
 
 test("sample menus include mise tools and prep items", () => {

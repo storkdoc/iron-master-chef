@@ -1,18 +1,19 @@
 # Iron Master Chef
 
-Vintage-television kitchen broadcast for synchronized multi-recipe cooking, first-class mise en place, and hands-free Live Cook Mode.
+Photoreal vintage tube-television kitchen broadcast for synchronized multi-recipe cooking, first-class mise en place, rotary stage dials, and cooking-show voiceover.
 
 This is a vanilla HTML/CSS/JS app with no build step. GitHub Pages can serve it directly from the repository root.
 
 ## Use
 
 1. Open `index.html` from a local server or GitHub Pages.
-2. Load **Sunday Roast Dinner** or **Weeknight Italian**, or paste recipes using the format guide.
-3. Check off **Mise en Place** — ingredients, tools, and prep items — before heat goes on.
-4. Set a target serve time and read the **Run of Show** cue sheet. Every dish is backward-scheduled to finish together.
-5. Start **Live Cook Mode** on the retro CRT set. The screen shows every dish together at each stage (`PREP`, `PREHEAT`, `ASSEMBLY`, `COOK`, `REST`), with speech and voice commands (`next`, `repeat`, `pause`, `resume`, `back`, `time`).
+2. Paste as many recipe cards as you like, or load **Sunday Roast** / **Weeknight Italian**.
+3. Click **Analyze & Build Game Plan**. The set tunes to the `PLAN` channel.
+4. Turn the top **STAGE** dial through `PLAN`, `MISE`, `PREP`, `PREHEAT`, `ASSEMBLE`, `COOK`, and `REST`.
+5. Use the middle dial for next / previous / repeat, and the bottom dial for voiceover, mic, and timer.
+6. Keep **Voiceover ON** for cooking-show narration when stages and steps change. **Read Game Plan** is on the PLAN channel.
 
-Keyboard in cook mode: `Space` or `Right Arrow` next, `Left Arrow` back, `R` repeat.
+Keyboard: `1`–`7` stages, `Space` or `Right Arrow` next, `Left Arrow` back, `R` repeat.
 
 ## Local preview
 

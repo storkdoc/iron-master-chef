@@ -2,6 +2,8 @@
 
 export const PHASES = ["prep", "preheat", "assembly", "cook", "rest"];
 
+export const TV_STAGE_IDS = ["plan", "mise", "prep", "preheat", "assembly", "cook", "rest"];
+
 export const COURSES = [
   "Appetizer",
   "Main",

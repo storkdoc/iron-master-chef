@@ -1,8 +1,18 @@
-import { playChime, unlockAudio } from "./audio.js";
+import { playChannelStatic, playChime, playRotaryClick, unlockAudio } from "./audio.js";
+import { gamePlanScript, renderCookChannel, renderMiseChannel, renderPlanChannel, renderWelcomeChannel, stageAnnouncement, stepAnnouncement } from "./broadcast.js";
+import {
+  AUDIO_MODES,
+  TV_STAGES,
+  detentAngle,
+  isCookStage,
+  nextStageId,
+  stageFromKey,
+  stageIndex,
+} from "./channels.js";
+import { bindRotaryDial } from "./dials.js";
 import {
   COURSES,
   PHASES,
-  allMiseCounts,
   assignColors,
   combineDateAndTime,
   emptyCheckItem,
@@ -10,42 +20,33 @@ import {
   emptyStep,
   escapeHtml,
   formatClock,
-  formatDuration,
-  formatTimer,
-  miseCounts,
   toTimeInputValue,
 } from "./model.js";
-import { PASTE_FORMAT_GUIDE, parseRecipes } from "./parser.js";
+import { PASTE_FORMAT_GUIDE, parseRecipeCards, parseRecipes, serializeRecipe } from "./parser.js";
 import { SAMPLE_MENUS, loadSampleMenu } from "./samples.js";
-import { createVoiceController, recognitionSupported, speak, stopSpeaking, ttsSupported } from "./speech.js";
+import { createVoiceController, currentVoiceName, recognitionSupported, speak, stopSpeaking, ttsSupported, warmVoices } from "./speech.js";
 import { DEFAULT_SETTINGS, loadState, saveState } from "./storage.js";
-import { renderStageGraphic, snapshotAllDishes, STAGES } from "./stage-graphics.js";
-import { computeTimeline, earliestServeTime } from "./timeline.js";
+import { computeTimeline } from "./timeline.js";
 
 const state = {
   recipes: [],
+  pasteCards: [""],
   serveTime: defaultServeTime(),
   settings: { ...DEFAULT_SETTINGS },
   sampleId: null,
-  view: "recipes",
   timeline: null,
   cookIndex: 0,
-  timer: {
-    stepId: null,
-    remainingMs: 0,
-    durationMs: 0,
-    running: false,
-    endsAt: 0,
-  },
+  tvStage: "plan",
+  audioMode: 0,
+  cueAngleIndex: 0,
+  timer: { stepId: null, remainingMs: 0, durationMs: 0, running: false, endsAt: 0 },
   parallel: [],
-  wakeLock: null,
   voice: null,
-  ingredientsOpen: false,
-  showGreeted: false,
-  viewStage: "prep",
+  staticTimer: null,
 };
 
 const els = {};
+const dials = {};
 
 function defaultServeTime() {
   const date = new Date();
@@ -57,7 +58,7 @@ function persist() {
   saveState({
     recipes: state.recipes,
     serveTime: state.serveTime.toISOString(),
-    settings: state.settings,
+    settings: { ...state.settings, tvStage: state.tvStage, audioMode: AUDIO_MODES[state.audioMode]?.id },
     sampleId: state.sampleId,
   });
 }
@@ -67,46 +68,173 @@ function refreshTimeline() {
   return state.timeline;
 }
 
-function setView(view) {
-  state.view = view;
-  document.body.classList.toggle("kitchen-mode", view === "kitchen");
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.classList.toggle("is-active", tab.dataset.view === view);
-  });
-  document.querySelectorAll(".view").forEach((section) => {
-    section.classList.toggle("is-active", section.id === `view-${view}`);
-  });
-  window.scrollTo(0, 0);
-  if (view === "timeline" || view === "mise" || view === "kitchen") refreshTimeline();
+function flashChannel() {
+  unlockAudio();
+  playRotaryClick();
+  playChannelStatic();
+  els.crtStatic.hidden = false;
+  clearTimeout(state.staticTimer);
+  state.staticTimer = setTimeout(() => {
+    els.crtStatic.hidden = true;
+  }, 120);
+}
+
+function speakNow(text) {
+  speak(text, { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
+}
+
+function currentEvent() {
+  return state.timeline?.events?.[state.cookIndex] || null;
+}
+
+function eventsForStage(stage) {
+  return (state.timeline?.events || []).filter((event) => event.phase === stage);
+}
+
+function jumpCookIndexForStage(stage) {
+  const timeline = state.timeline || refreshTimeline();
+  if (!isCookStage(stage) || !timeline.events.length) return;
+  const current = timeline.events[state.cookIndex];
+  if (current?.phase === stage) return;
+  const index = timeline.events.findIndex((event) => event.phase === stage);
+  if (index >= 0) {
+    state.cookIndex = index;
+    startTimerFor(timeline.events[index]);
+  }
+}
+
+function setStage(stage, { announce = true, flash = true } = {}) {
+  const next = TV_STAGES.some((entry) => entry.id === stage) ? stage : "plan";
+  const changed = next !== state.tvStage;
+  state.tvStage = next;
+  jumpCookIndexForStage(next);
+  if (flash && changed) flashChannel();
+  persist();
   render();
-  if (view === "kitchen") enterKitchen();
-  else exitKitchenSoft();
+  if (announce && changed) speakNow(stageAnnouncement(next, state.timeline, currentEvent()));
 }
 
 function render() {
+  refreshTimeline();
+  renderPasteCards();
   renderRecipes();
-  renderMise();
-  renderTimeline();
-  renderKitchen();
+  renderBroadcast();
+  renderChrome();
+  dials.stage?.refresh();
+  dials.cue?.refresh();
+  dials.audio?.refresh();
+}
+
+function renderChrome() {
+  els.voiceoverToggle.textContent = state.settings.ttsEnabled ? "Voiceover ON" : "Voiceover OFF";
+  els.voiceoverToggle.setAttribute("aria-pressed", String(state.settings.ttsEnabled));
+  els.deckVoice.textContent = state.settings.ttsEnabled ? "Voiceover ON" : "Voiceover OFF";
+  els.fallbackVoice.textContent = state.settings.ttsEnabled ? "VOICE ON" : "VOICE OFF";
+  els.deckMic.textContent = state.settings.voiceEnabled ? "Mic ON" : "Mic OFF";
+  els.deckPause.textContent = state.timer.running ? "Pause timer" : "Resume timer";
+  els.fallbackPause.textContent = state.timer.running ? "PAUSE" : "RESUME";
+  els.serveTime.value = toTimeInputValue(state.serveTime);
+  els.ledTts.classList.toggle("is-on", state.settings.ttsEnabled);
+  els.ledMic.classList.toggle("is-on", state.settings.voiceEnabled);
+  els.ledMic.classList.toggle("is-hot", state.settings.voiceEnabled);
+  els.ledTimer.classList.toggle("is-on", state.timer.running);
+  els.stageTicks.querySelectorAll("[data-stage]").forEach((tick) => {
+    tick.classList.toggle("is-active", tick.dataset.stage === state.tvStage);
+  });
+  els.stageKeys.querySelectorAll("[data-stage]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.stage === state.tvStage);
+  });
+}
+
+function renderBroadcast() {
+  const timeline = state.timeline;
+  if (!state.recipes.length) {
+    els.crtContent.innerHTML = renderWelcomeChannel();
+    return;
+  }
+  if (state.tvStage === "plan") {
+    els.crtContent.innerHTML = renderPlanChannel(timeline, state.recipes);
+    els.crtContent.querySelector("#read-game-plan")?.addEventListener("click", readGamePlan);
+    return;
+  }
+  if (state.tvStage === "mise") {
+    els.crtContent.innerHTML = renderMiseChannel(state.recipes, state.settings.miseView);
+    bindMiseChecks();
+    return;
+  }
+  const stageEvents = eventsForStage(state.tvStage);
+  let event = currentEvent();
+  if (!event || event.phase !== state.tvStage) {
+    event = stageEvents[0] || timeline.events[state.cookIndex] || null;
+  }
+  const cookIndex = event ? timeline.events.findIndex((entry) => entry.id === event.id) : state.cookIndex;
+  els.crtContent.innerHTML = renderCookChannel({
+    timeline,
+    stage: state.tvStage,
+    event,
+    cookIndex: Math.max(0, cookIndex),
+    timer: state.timer,
+    upcoming: timeline.events.slice(Math.max(0, cookIndex) + 1, Math.max(0, cookIndex) + 5),
+  });
+}
+
+function bindMiseChecks() {
+  els.crtContent.querySelectorAll("[data-mise-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.settings.miseView = button.dataset.miseView;
+      persist();
+      renderBroadcast();
+    });
+  });
+  els.crtContent.querySelectorAll("input[type=checkbox]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const recipe = findRecipe(checkbox.dataset.recipeId);
+      const item = recipe?.[checkbox.dataset.group]?.find((entry) => entry.id === checkbox.dataset.itemId);
+      if (item) item.checked = checkbox.checked;
+      persist();
+      renderBroadcast();
+      renderRecipes();
+    });
+  });
+}
+
+function renderPasteCards() {
+  els.pasteCards.innerHTML = state.pasteCards
+    .map(
+      (text, index) => `<article class="paste-card">
+        <header>
+          <strong>Recipe card ${index + 1}</strong>
+          <button type="button" class="btn btn-small btn-ghost" data-remove-paste="${index}">Remove</button>
+        </header>
+        <textarea data-paste-index="${index}" rows="8" placeholder="Paste a recipe card here. Messy website, blog, or Notes text is fine.">${escapeHtml(text)}</textarea>
+      </article>`
+    )
+    .join("");
+  els.pasteCards.querySelectorAll("textarea").forEach((area) => {
+    area.addEventListener("input", () => {
+      state.pasteCards[Number(area.dataset.pasteIndex)] = area.value;
+    });
+    area.addEventListener("paste", () => {
+      setTimeout(() => {
+        state.pasteCards[Number(area.dataset.pasteIndex)] = area.value;
+      }, 0);
+    });
+  });
+  els.pasteCards.querySelectorAll("[data-remove-paste]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const index = Number(button.dataset.removePaste);
+      state.pasteCards.splice(index, 1);
+      if (!state.pasteCards.length) state.pasteCards = [""];
+      renderPasteCards();
+    });
+  });
 }
 
 function renderRecipes() {
+  els.recipeCount.textContent = String(state.recipes.length);
   els.menuSummary.textContent = state.recipes.length
-    ? `${state.recipes.length} dish${state.recipes.length === 1 ? "" : "es"}`
-    : "No recipes yet";
-
-  els.menuGlance.innerHTML = state.recipes.length
-    ? state.recipes
-        .map((recipe) => {
-          const mise = miseCounts(recipe);
-          return `<div class="glance-item">
-            <strong><span class="dish-dot" style="background:${escapeHtml(recipe.color)}"></span> ${escapeHtml(recipe.name)}</strong>
-            <div class="muted">${escapeHtml(recipe.course)} · ${recipe.steps.length} steps · mise ${mise.checked}/${mise.total}</div>
-          </div>`;
-        })
-        .join("")
-    : `<p class="muted">Load a sample dinner or paste recipes to begin.</p>`;
-
+    ? `${state.recipes.length} dish${state.recipes.length === 1 ? "" : "es"} ready for the broadcast.`
+    : "No recipes yet. Paste cards or load a sample dinner.";
   els.recipeCards.innerHTML = "";
   state.recipes.forEach((recipe, index) => {
     els.recipeCards.appendChild(buildRecipeCard(recipe, index));
@@ -117,6 +245,7 @@ function buildRecipeCard(recipe, index) {
   const node = els.recipeTemplate.content.firstElementChild.cloneNode(true);
   node.dataset.recipeId = recipe.id;
   node.style.borderTop = `5px solid ${recipe.color}`;
+  node.querySelector(".recipe-index").textContent = String(index + 1);
   const nameInput = node.querySelector(".recipe-name");
   const courseSelect = node.querySelector(".recipe-course");
   nameInput.value = recipe.name;
@@ -130,12 +259,10 @@ function buildRecipeCard(recipe, index) {
   node.querySelector(".recipe-oven-temp").value = recipe.ovenTemp ?? "";
   node.querySelector(".recipe-oven-unit").value = recipe.ovenUnit || "F";
   node.querySelector(".recipe-preheat").value = recipe.preheatLeadMinutes ?? "";
-
   fillCheckEditor(node.querySelector(".ingredients-editor"), recipe, "ingredients");
   fillCheckEditor(node.querySelector(".tools-editor"), recipe, "tools");
   fillCheckEditor(node.querySelector(".prep-editor"), recipe, "prepItems");
   fillStepsEditor(node.querySelector(".steps-editor"), recipe);
-
   nameInput.addEventListener("input", () => updateRecipe(recipe.id, { name: nameInput.value }));
   courseSelect.addEventListener("change", () => updateRecipe(recipe.id, { course: courseSelect.value }));
   node.querySelector(".recipe-oven-temp").addEventListener("change", (event) => {
@@ -152,16 +279,19 @@ function buildRecipeCard(recipe, index) {
     persist();
     render();
   });
+  node.querySelector(".recipe-edit").addEventListener("click", () => {
+    state.pasteCards = [serializeRecipe(recipe)];
+    renderPasteCards();
+    els.pasteDeck.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   node.querySelector(".add-ingredient").addEventListener("click", () => addCheckItem(recipe.id, "ingredients"));
   node.querySelector(".add-tool").addEventListener("click", () => addCheckItem(recipe.id, "tools"));
   node.querySelector(".add-prep").addEventListener("click", () => addCheckItem(recipe.id, "prepItems"));
   node.querySelector(".add-step").addEventListener("click", () => {
-    const target = findRecipe(recipe.id);
-    target.steps.push(emptyStep());
+    findRecipe(recipe.id).steps.push(emptyStep());
     persist();
     render();
   });
-  node.dataset.index = String(index);
   return node;
 }
 
@@ -177,7 +307,7 @@ function fillCheckEditor(container, recipe, key) {
     checkbox.addEventListener("change", () => {
       item.checked = checkbox.checked;
       persist();
-      renderMise();
+      renderBroadcast();
     });
     text.addEventListener("input", () => {
       item.text = text.value;
@@ -238,262 +368,6 @@ function fillStepsEditor(container, recipe) {
   });
 }
 
-function renderMise() {
-  const counts = allMiseCounts(state.recipes);
-  const pct = counts.total ? Math.round((counts.checked / counts.total) * 100) : 0;
-  els.miseProgressLabel.textContent = `${counts.checked} / ${counts.total}`;
-  els.miseProgressBar.style.width = `${pct}%`;
-  const timeline = state.timeline || refreshTimeline();
-  els.miseDeadline.textContent = state.recipes.length
-    ? `Finish mise before heat starts at ${formatClock(timeline.miseDeadline)}. ${counts.remaining} item${counts.remaining === 1 ? "" : "s"} still open.`
-    : "Load a menu to see when heat starts.";
-
-  document.querySelectorAll("[data-mise-view]").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.miseView === state.settings.miseView);
-  });
-
-  if (!state.recipes.length) {
-    els.miseBoard.innerHTML = `<p class="muted">No mise items yet. Load a sample menu or add recipe cards.</p>`;
-    return;
-  }
-
-  if (state.settings.miseView === "perdish") {
-    els.miseBoard.innerHTML = state.recipes.map((recipe) => dishMiseHtml(recipe)).join("");
-  } else {
-    els.miseBoard.innerHTML = consolidatedMiseHtml();
-  }
-
-  els.miseBoard.querySelectorAll("input[type=checkbox]").forEach((checkbox) => {
-    checkbox.addEventListener("change", () => {
-      const recipe = findRecipe(checkbox.dataset.recipeId);
-      const item = recipe?.[checkbox.dataset.group]?.find((entry) => entry.id === checkbox.dataset.itemId);
-      if (item) item.checked = checkbox.checked;
-      persist();
-      renderMise();
-      renderRecipes();
-      renderKitchen();
-    });
-  });
-}
-
-function dishMiseHtml(recipe) {
-  const counts = miseCounts(recipe);
-  return `<article class="dish-mise panel">
-    <h3><span class="dish-dot" style="background:${escapeHtml(recipe.color)}"></span> ${escapeHtml(recipe.name)} <span class="muted">${counts.checked}/${counts.total}</span></h3>
-    <div class="mise-columns">
-      ${miseGroupHtml(recipe, "ingredients", "Ingredients")}
-      ${miseGroupHtml(recipe, "tools", "Tools")}
-      ${miseGroupHtml(recipe, "prepItems", "Prep items")}
-    </div>
-  </article>`;
-}
-
-function consolidatedMiseHtml() {
-  const groups = [
-    ["ingredients", "All ingredients"],
-    ["tools", "All tools"],
-    ["prepItems", "All prep items"],
-  ];
-  return `<div class="mise-columns">${groups
-    .map(([key, label]) => {
-      const rows = state.recipes.flatMap((recipe) =>
-        (recipe[key] || [])
-          .filter((item) => item.text?.trim())
-          .map((item) => miseItemHtml(recipe, key, item))
-      );
-      return `<section class="mise-group"><h4>${label}</h4>${rows.join("") || `<p class="muted">None listed</p>`}</section>`;
-    })
-    .join("")}</div>`;
-}
-
-function miseGroupHtml(recipe, key, label) {
-  const rows = (recipe[key] || []).filter((item) => item.text?.trim()).map((item) => miseItemHtml(recipe, key, item));
-  return `<section class="mise-group"><h4>${label}</h4>${rows.join("") || `<p class="muted">None listed</p>`}</section>`;
-}
-
-function miseItemHtml(recipe, key, item) {
-  return `<label class="mise-item ${item.checked ? "checked" : ""}">
-    <input type="checkbox" data-recipe-id="${recipe.id}" data-group="${key}" data-item-id="${item.id}" ${item.checked ? "checked" : ""} />
-    <span><strong>${escapeHtml(item.text)}</strong><br /><span class="muted">${escapeHtml(recipe.name)}</span></span>
-  </label>`;
-}
-
-function renderTimeline() {
-  const timeline = state.timeline || refreshTimeline();
-  els.serveTime.value = toTimeInputValue(state.serveTime);
-
-  els.timelineWarnings.innerHTML = "";
-  if (!state.recipes.length) {
-    els.timelineWarnings.innerHTML = `<div class="warning">Add recipes to compute a synchronized timeline.</div>`;
-  } else if (!timeline.warnings.length) {
-    els.timelineWarnings.innerHTML = `<div class="warning ok">All dishes finish together at ${formatClock(timeline.serveTime)}. ${escapeHtml(timeline.firstDish?.recipeName || "A dish")} starts first at ${formatClock(timeline.mealStart)}.</div>`;
-  } else {
-    els.timelineWarnings.innerHTML = timeline.warnings
-      .map((warning) => {
-        const shift =
-          warning.type === "past" || warning.type === "soon"
-            ? `<button type="button" class="btn btn-small" id="shift-earliest">Shift to earliest feasible serve time</button>`
-            : "";
-        return `<div class="warning">${escapeHtml(warning.message)}${shift}</div>`;
-      })
-      .join("");
-    els.timelineWarnings.querySelector("#shift-earliest")?.addEventListener("click", () => applyPreset("earliest"));
-  }
-
-  els.timelineStats.innerHTML = state.recipes.length
-    ? `
-      <div class="stat-card"><span class="muted">Starts first</span><strong>${escapeHtml(timeline.firstDish?.recipeName || "—")}</strong></div>
-      <div class="stat-card"><span class="muted">Meal start</span><strong>${formatClock(timeline.mealStart)}</strong></div>
-      <div class="stat-card"><span class="muted">Total duration</span><strong>${formatDuration(timeline.mealDurationMinutes)}</strong></div>
-      <div class="stat-card"><span class="muted">Mise deadline</span><strong>${formatClock(timeline.miseDeadline)}</strong></div>`
-    : "";
-
-  els.timelineList.innerHTML = timeline.events
-    .map(
-      (event, index) => `<li class="timeline-item">
-        <div class="cue-number">${String(index + 1).padStart(2, "0")}</div>
-        <div><strong>${formatClock(event.start)}</strong><div class="muted">${formatClock(event.end)}</div></div>
-        <div>
-          <span class="dish-badge" style="background:${escapeHtml(event.color)};color:white">${escapeHtml(event.recipeName)}</span>
-          <span class="phase-badge phase-${event.phase}">${event.phase}</span>
-          <span class="effort-badge">${event.active ? "Hands-on" : "Unattended"}</span>
-          <p>${escapeHtml(event.instruction)} · ${formatDuration(event.durationMinutes)}</p>
-        </div>
-      </li>`
-    )
-    .join("") || `<li class="timeline-item">Load a menu to print the run of show.</li>`;
-}
-
-function renderKitchen() {
-  const timeline = state.timeline || refreshTimeline();
-  els.kitchenNow.textContent = formatClock(new Date());
-  els.kitchenServe.textContent = formatClock(state.serveTime);
-  const mise = allMiseCounts(state.recipes);
-  els.kitchenMise.textContent = `${mise.checked}/${mise.total}`;
-
-  const hasCook = timeline.events.length > 0;
-  els.kitchenEmpty.hidden = hasCook;
-  els.kitchenStage.hidden = !hasCook;
-  if (!hasCook) return;
-
-  const event = timeline.events[state.cookIndex] || timeline.events[0];
-  const total = timeline.events.length;
-  els.kitchenProgressBar.style.width = `${((state.cookIndex + 1) / total) * 100}%`;
-  els.kitchenProgressLabel.textContent = `Step ${state.cookIndex + 1} of ${total} · ${event.recipeName}`;
-  els.cookDishBadge.textContent = event.recipeName;
-  els.cookDishBadge.style.background = event.color;
-  els.cookDishBadge.style.color = "white";
-  state.viewStage = event.phase;
-  els.cookPhaseBadge.textContent = event.phase.toUpperCase();
-  els.cookPhaseBadge.className = `phase-badge phase-${event.phase}`;
-  els.cookEffortBadge.textContent = event.active ? "Hands-on" : "Unattended";
-  els.cookStepTime.textContent = `${formatClock(event.start)} – ${formatClock(event.end)} · ${formatDuration(event.durationMinutes)}`;
-  els.cookStepText.textContent = event.instruction;
-  els.ttsToggle.textContent = state.settings.ttsEnabled ? "TTS" : "MUTE";
-  els.voiceToggle.textContent = state.settings.voiceEnabled ? "LIVE" : "MIC";
-  els.wakeToggle.textContent = state.settings.wakeLock ? "LIT" : "LAMP";
-  els.timerPause.textContent = state.timer.running ? "Pause" : "Resume";
-  const hold = document.getElementById("tv-timer-pause");
-  if (hold) hold.textContent = state.timer.running ? "HOLD" : "ROLL";
-  renderStagePills(event.phase);
-  const liveNow = new Date();
-  const graphicTime = liveNow > event.start && liveNow < event.end ? liveNow : event.start;
-  els.stageGraphic.innerHTML = renderStageGraphic(timeline, event.phase, graphicTime);
-  renderDishStatus(timeline, event);
-  els.timerDigits.textContent = formatTimer(state.timer.remainingMs);
-  const timerPct = state.timer.durationMs
-    ? Math.max(0, 100 - (state.timer.remainingMs / state.timer.durationMs) * 100)
-    : 0;
-  els.timerBar.style.width = `${timerPct}%`;
-
-  const recipe = findRecipe(event.recipeId);
-  els.cookIngredients.hidden = !state.ingredientsOpen;
-  els.toggleIngredients.textContent = state.ingredientsOpen ? "Hide mise for this dish" : "Show mise for this dish";
-  if (recipe) {
-    const groups = [
-      ["ingredients", "Ingredients"],
-      ["tools", "Tools"],
-      ["prepItems", "Prep"],
-    ];
-    els.cookIngredients.innerHTML = groups
-      .map(([key, label]) => {
-        const rows = (recipe[key] || [])
-          .filter((item) => item.text?.trim())
-          .map(
-            (item) => `<label><input type="checkbox" data-recipe-id="${recipe.id}" data-group="${key}" data-item-id="${item.id}" ${item.checked ? "checked" : ""} /> ${escapeHtml(item.text)} <span class="muted">${label}</span></label>`
-          )
-          .join("");
-        return rows;
-      })
-      .join("");
-    els.cookIngredients.querySelectorAll("input").forEach((checkbox) => {
-      checkbox.addEventListener("change", () => {
-        const item = recipe[checkbox.dataset.group].find((entry) => entry.id === checkbox.dataset.itemId);
-        if (item) item.checked = checkbox.checked;
-        persist();
-        renderKitchen();
-        renderMise();
-      });
-    });
-  }
-
-  renderParallel();
-  els.upcomingSteps.innerHTML = timeline.events
-    .slice(state.cookIndex + 1, state.cookIndex + 6)
-    .map((step) => `<li><strong>${formatClock(step.start)}</strong> · ${escapeHtml(step.recipeName)} · ${step.phase} — ${escapeHtml(step.instruction)}</li>`)
-    .join("") || "<li>Last step. Plate and serve.</li>";
-}
-
-function renderStagePills(activeStage) {
-  els.stagePills.innerHTML = STAGES.map(
-    (stage) => `<button type="button" class="stage-pill ${stage.id === activeStage ? "is-active" : ""}" data-stage="${stage.id}">${stage.label}</button>`
-  ).join("");
-  els.stagePills.querySelectorAll("[data-stage]").forEach((button) => {
-    button.addEventListener("click", () => jumpToStage(button.dataset.stage));
-  });
-}
-
-function renderDishStatus(timeline, event) {
-  const snapshots = snapshotAllDishes(timeline, event.phase, event.start);
-  els.dishStatusStrip.innerHTML = snapshots
-    .map((item) => {
-      const live = timeline.events.find(
-        (step) => step.recipeId === item.dish.recipeId && step.start <= event.start && event.start < step.end
-      );
-      return `<article class="dish-bug" style="border-left-color:${escapeHtml(item.dish.color)}">
-        <span>${escapeHtml(item.dish.recipeName)}</span>
-        <strong>${live ? live.phase.toUpperCase() : item.status.toUpperCase()}</strong>
-        <div>${escapeHtml(live ? live.instruction : item.label)}</div>
-      </article>`;
-    })
-    .join("");
-}
-
-function jumpToStage(stage) {
-  const timeline = state.timeline || refreshTimeline();
-  const index = timeline.events.findIndex((event) => event.phase === stage);
-  if (index < 0) return;
-  state.cookIndex = index;
-  startTimerFor(timeline.events[index]);
-  narrateCurrent();
-  renderKitchen();
-}
-
-function renderParallel() {
-  const now = Date.now();
-  const cards = state.parallel
-    .map((timer) => {
-      const remaining = timer.running ? timer.endsAt - now : timer.remainingMs;
-      return `<article class="parallel-card">
-        <span>${escapeHtml(timer.recipeName)} · ${timer.phase}</span>
-        <strong>${formatTimer(remaining)}</strong>
-        <div class="muted">${escapeHtml(timer.instruction)}</div>
-      </article>`;
-    })
-    .join("");
-  els.parallelTimers.innerHTML = cards || `<p class="muted">No other unattended timers running.</p>`;
-}
-
 function findRecipe(id) {
   return state.recipes.find((recipe) => recipe.id === id);
 }
@@ -503,6 +377,7 @@ function updateRecipe(id, patch) {
   if (!recipe) return;
   Object.assign(recipe, patch);
   persist();
+  refreshTimeline();
 }
 
 function addCheckItem(recipeId, key) {
@@ -514,39 +389,35 @@ function addCheckItem(recipeId, key) {
 function loadMenu(sampleId) {
   state.recipes = assignColors(loadSampleMenu(sampleId));
   state.sampleId = sampleId;
+  state.pasteCards = state.recipes.map((recipe) => serializeRecipe(recipe));
   const hint = SAMPLE_MENUS[sampleId]?.serveHint;
   if (hint) state.serveTime = combineDateAndTime(new Date(), hint);
   if (state.serveTime < new Date()) state.serveTime.setDate(state.serveTime.getDate() + 1);
   persist();
-  refreshTimeline();
-  render();
+  analyzeAndBuild({ announce: true });
 }
 
-function applyPreset(preset) {
-  refreshTimeline();
-  if (preset === "earliest") {
-    state.serveTime = earliestServeTime(state.recipes, new Date());
-  } else {
-    const minutes = Number(preset);
-    state.serveTime = new Date(Date.now() + minutes * 60000);
+function analyzeAndBuild({ announce = true } = {}) {
+  const pasted = state.pasteCards.map((card) => card.trim()).filter(Boolean);
+  if (pasted.length) {
+    const parsed = parseRecipeCards(pasted);
+    if (!parsed.length) {
+      els.parseStatus.textContent = "No recipes found. Paste a title plus ingredients or directions and try again.";
+      return;
+    }
+    state.recipes = assignColors(parsed);
+    state.sampleId = null;
+    els.parseStatus.textContent = `Built a game plan from ${parsed.length} recipe${parsed.length === 1 ? "" : "s"}.`;
+  } else if (!state.recipes.length) {
+    els.parseStatus.textContent = "Paste at least one recipe card first.";
+    return;
   }
   persist();
   refreshTimeline();
-  render();
-}
-
-function currentEvent() {
-  return state.timeline?.events?.[state.cookIndex] || null;
-}
-
-function narrateCurrent() {
-  const event = currentEvent();
-  if (!event) return;
-  const effort = event.active ? "hands-on" : "unattended";
-  speak(
-    `Iron Master Chef. ${event.recipeName}. ${event.phase} stage. ${event.instruction}. ${formatDuration(event.durationMinutes)}. ${effort}.`,
-    { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled }
-  );
+  state.cookIndex = 0;
+  if (state.timeline.events[0]) startTimerFor(state.timeline.events[0]);
+  setStage("plan", { announce, flash: true });
+  els.tvFrame.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function startTimerFor(event) {
@@ -568,123 +439,98 @@ function tickTimers() {
       state.timer.remainingMs = 0;
       state.timer.running = false;
       playChime();
-      speak("Timer done.", { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
+      speakNow("Timer done.");
     }
   }
-  state.parallel.forEach((timer) => {
-    if (!timer.running) return;
-    timer.remainingMs = timer.endsAt - now;
-    if (timer.remainingMs <= 0) {
-      timer.remainingMs = 0;
-      timer.running = false;
-      playChime();
-      speak(`${timer.recipeName} timer done.`, { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
-    }
-  });
-  if (state.view === "kitchen") {
-    els.timerDigits.textContent = formatTimer(state.timer.remainingMs);
-    const pct = state.timer.durationMs ? Math.max(0, 100 - (state.timer.remainingMs / state.timer.durationMs) * 100) : 0;
-    els.timerBar.style.width = `${pct}%`;
-    els.kitchenNow.textContent = formatClock(new Date());
-    renderParallel();
+  const digits = document.getElementById("timer-digits");
+  const bar = document.getElementById("timer-bar");
+  if (digits) {
+    const ms = state.timer.remainingMs;
+    const sign = ms < 0 ? "-" : "";
+    const abs = Math.abs(ms);
+    const totalSeconds = Math.ceil(abs / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    digits.textContent = `${sign}${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
   }
-}
-
-function parkPassiveTimer() {
-  const event = currentEvent();
-  if (!event || event.active || !state.timer.running) return;
-  state.parallel.push({
-    ...state.timer,
-    recipeName: event.recipeName,
-    instruction: event.instruction,
-    phase: event.phase,
-  });
+  if (bar && state.timer.durationMs) {
+    bar.style.width = `${Math.max(0, 100 - (state.timer.remainingMs / state.timer.durationMs) * 100)}%`;
+  }
+  els.ledTimer.classList.toggle("is-on", state.timer.running);
 }
 
 function goNext() {
-  if (!state.timeline?.events.length) return;
-  parkPassiveTimer();
+  if (!state.timeline?.events.length) {
+    setStage(nextStageId(state.tvStage));
+    return;
+  }
+  if (state.tvStage === "plan") {
+    setStage("mise");
+    return;
+  }
+  if (state.tvStage === "mise") {
+    setStage("prep");
+    return;
+  }
   if (state.cookIndex < state.timeline.events.length - 1) {
     state.cookIndex += 1;
-    startTimerFor(currentEvent());
-    narrateCurrent();
-    renderKitchen();
+    const event = currentEvent();
+    startTimerFor(event);
+    if (event.phase !== state.tvStage) {
+      setStage(event.phase, { announce: false, flash: true });
+    } else {
+      flashChannel();
+      render();
+    }
+    speakNow(stepAnnouncement(event));
   } else {
-    speak("Iron Master Chef. All cues complete. Time to serve.", { rate: state.settings.speechRate, enabled: state.settings.ttsEnabled });
+    speakNow("Iron Master Chef. All cues complete. Time to serve.");
   }
 }
 
 function goBack() {
-  if (state.cookIndex > 0) {
-    state.cookIndex -= 1;
-    startTimerFor(currentEvent());
-    narrateCurrent();
-    renderKitchen();
-  }
-}
-
-function enterKitchen() {
-  unlockAudio();
-  refreshTimeline();
-  if (state.timeline.events.length && !state.timer.stepId) {
-    state.cookIndex = 0;
-    startTimerFor(state.timeline.events[0]);
-    if (!state.showGreeted) {
-      speak("Welcome to Iron Master Chef. The kitchen broadcast is live.", {
-        rate: state.settings.speechRate,
-        enabled: state.settings.ttsEnabled,
-      });
-      state.showGreeted = true;
-      setTimeout(() => narrateCurrent(), 2200);
-    } else {
-      narrateCurrent();
-    }
-  }
-  if (state.settings.wakeLock) requestWakeLock();
-  renderKitchen();
-}
-
-function exitKitchenSoft() {
-  stopSpeaking();
-}
-
-async function requestWakeLock() {
-  if (!("wakeLock" in navigator)) {
-    els.voiceStatus.textContent = "Screen Wake Lock is not supported in this browser. Keep the device awake manually.";
+  if (state.tvStage === "mise") {
+    setStage("plan");
     return;
   }
-  try {
-    state.wakeLock = await navigator.wakeLock.request("screen");
-    state.settings.wakeLock = true;
-    persist();
-  } catch {
-    els.voiceStatus.textContent = "Wake Lock could not be started. The browser may require a tap or a secure context.";
+  if (state.cookIndex > 0 && isCookStage(state.tvStage)) {
+    state.cookIndex -= 1;
+    const event = currentEvent();
+    startTimerFor(event);
+    if (event.phase !== state.tvStage) setStage(event.phase, { announce: false, flash: true });
+    else {
+      flashChannel();
+      render();
+    }
+    speakNow(stepAnnouncement(event));
+    return;
   }
+  const index = stageIndex(state.tvStage);
+  if (index > 0) setStage(TV_STAGES[index - 1].id);
 }
 
-async function releaseWakeLock() {
-  try {
-    await state.wakeLock?.release();
-  } catch {
-    /* ignore */
+function narrateCurrent() {
+  if (state.tvStage === "plan") {
+    readGamePlan();
+    return;
   }
-  state.wakeLock = null;
-  state.settings.wakeLock = false;
+  if (state.tvStage === "mise") {
+    speakNow(stageAnnouncement("mise", state.timeline, currentEvent()));
+    return;
+  }
+  speakNow(stepAnnouncement(currentEvent()));
+}
+
+function readGamePlan() {
+  speakNow(gamePlanScript(state.timeline, state.recipes));
+}
+
+function toggleVoiceover() {
+  state.settings.ttsEnabled = !state.settings.ttsEnabled;
+  if (!state.settings.ttsEnabled) stopSpeaking();
   persist();
-}
-
-function handleVoiceCommand(command) {
-  if (command === "next") goNext();
-  if (command === "back") goBack();
-  if (command === "repeat") narrateCurrent();
-  if (command === "pause" && state.timer.running) togglePause();
-  if (command === "resume" && !state.timer.running) togglePause();
-  if (command === "time") {
-    speak(`Iron Master Chef. It is ${formatClock(new Date())}. Target serve time is ${formatClock(state.serveTime)}.`, {
-      rate: state.settings.speechRate,
-      enabled: true,
-    });
-  }
+  renderChrome();
+  if (state.settings.ttsEnabled) speakNow("Voiceover on.");
 }
 
 function togglePause() {
@@ -695,144 +541,12 @@ function togglePause() {
     state.timer.endsAt = Date.now() + state.timer.remainingMs;
     state.timer.running = true;
   }
-  renderKitchen();
-}
-
-function bind() {
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => setView(tab.dataset.view));
-  });
-  els.loadSunday.addEventListener("click", () => loadMenu("sundayRoast"));
-  els.loadItalian.addEventListener("click", () => loadMenu("weeknightItalian"));
-  els.addRecipe.addEventListener("click", () => {
-    state.recipes = assignColors([...state.recipes, emptyRecipe({ name: `Recipe ${state.recipes.length + 1}` })]);
-    persist();
-    render();
-  });
-  els.clearAll.addEventListener("click", () => {
-    state.recipes = [];
-    state.sampleId = null;
-    persist();
-    render();
-  });
-  els.toggleGuide.addEventListener("click", () => {
-    els.formatGuide.hidden = !els.formatGuide.hidden;
-  });
-  els.parsePaste.addEventListener("click", () => {
-    const parsed = parseRecipes(els.pasteInput.value);
-    if (!parsed.length) {
-      els.parseStatus.textContent = "No recipes found. Check the format guide and try again.";
-      return;
-    }
-    state.recipes = assignColors(parsed);
-    state.sampleId = null;
-    els.parseStatus.textContent = `Parsed ${parsed.length} recipe${parsed.length === 1 ? "" : "s"}.`;
-    persist();
-    refreshTimeline();
-    render();
-  });
-  els.serveTime.addEventListener("change", () => {
-    state.serveTime = combineDateAndTime(new Date(), els.serveTime.value);
-    if (state.serveTime < new Date(Date.now() - 12 * 3600000)) {
-      state.serveTime.setDate(state.serveTime.getDate() + 1);
-    }
-    persist();
-    refreshTimeline();
-    render();
-  });
-  document.querySelectorAll("[data-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
-  });
-  document.querySelectorAll("[data-mise-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.settings.miseView = btn.dataset.miseView;
-      persist();
-      renderMise();
-    });
-  });
-  els.miseCheckAll.addEventListener("click", () => setAllMise(true));
-  els.miseUncheckAll.addEventListener("click", () => setAllMise(false));
-  els.startCookFromTimeline.addEventListener("click", () => setView("kitchen"));
-  els.kitchenGotoRecipes.addEventListener("click", () => setView("recipes"));
-  els.exitKitchen.addEventListener("click", () => setView("timeline"));
-  els.cookNext.addEventListener("click", goNext);
-  els.cookBack.addEventListener("click", goBack);
-  els.cookRepeat.addEventListener("click", narrateCurrent);
-  els.timerPause.addEventListener("click", togglePause);
-  document.getElementById("tv-timer-pause")?.addEventListener("click", togglePause);
-  els.timerPlus1.addEventListener("click", () => addTimerMinutes(1));
-  els.timerPlus5.addEventListener("click", () => addTimerMinutes(5));
-  els.timerReset.addEventListener("click", () => {
-    const event = currentEvent();
-    if (event) startTimerFor(event);
-    renderKitchen();
-  });
-  els.toggleIngredients.addEventListener("click", () => {
-    state.ingredientsOpen = !state.ingredientsOpen;
-    renderKitchen();
-  });
-  els.ttsToggle.addEventListener("click", () => {
-    state.settings.ttsEnabled = !state.settings.ttsEnabled;
-    if (!state.settings.ttsEnabled) stopSpeaking();
-    persist();
-    renderKitchen();
-  });
-  els.speechRate.addEventListener("input", () => {
-    state.settings.speechRate = Number(els.speechRate.value);
-    persist();
-  });
-  els.voiceToggle.addEventListener("click", toggleVoice);
-  els.wakeToggle.addEventListener("click", async () => {
-    if (state.settings.wakeLock) await releaseWakeLock();
-    else await requestWakeLock();
-    renderKitchen();
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (state.view !== "kitchen") return;
-    if (event.target.matches("input, textarea, select")) return;
-    if (event.code === "Space" || event.code === "ArrowRight") {
-      event.preventDefault();
-      goNext();
-    } else if (event.code === "ArrowLeft") {
-      event.preventDefault();
-      goBack();
-    } else if (event.key.toLowerCase() === "r") {
-      narrateCurrent();
-    }
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.settings.wakeLock && state.view === "kitchen") {
-      requestWakeLock();
-    }
-  });
-}
-
-function addTimerMinutes(minutes) {
-  const extra = minutes * 60000;
-  state.timer.remainingMs += extra;
-  state.timer.durationMs += extra;
-  if (state.timer.running) state.timer.endsAt += extra;
-  renderKitchen();
-}
-
-function setAllMise(checked) {
-  state.recipes.forEach((recipe) => {
-    ["ingredients", "tools", "prepItems"].forEach((key) => {
-      (recipe[key] || []).forEach((item) => {
-        item.checked = checked;
-      });
-    });
-  });
-  persist();
-  render();
+  renderChrome();
 }
 
 function toggleVoice() {
   if (!recognitionSupported()) {
-    els.voiceStatus.textContent =
-      "This browser does not support Web Speech Recognition. Use the giant Next button or Space / Right Arrow instead.";
+    els.voiceStatus.textContent = "Hands-free mic needs Web Speech Recognition. Dials, buttons, and keyboard still work.";
     return;
   }
   if (!state.voice) {
@@ -847,69 +561,193 @@ function toggleVoice() {
   if (state.settings.voiceEnabled) state.voice.start();
   else state.voice.stop();
   persist();
-  renderKitchen();
+  renderChrome();
+}
+
+function handleVoiceCommand(command) {
+  if (command === "next") goNext();
+  if (command === "back") goBack();
+  if (command === "repeat") narrateCurrent();
+  if (command === "pause" && state.timer.running) togglePause();
+  if (command === "resume" && !state.timer.running) togglePause();
+  if (command === "plan") setStage("plan");
+  if (command === "mise") setStage("mise");
+  if (command === "time") {
+    speakNow(`It is ${formatClock(new Date())}. Target serve time is ${formatClock(state.serveTime)}.`);
+  }
+}
+
+function cycleAudioMode(delta = 1) {
+  state.audioMode = (state.audioMode + delta + AUDIO_MODES.length) % AUDIO_MODES.length;
+  flashChannel();
+  renderChrome();
+}
+
+function activateAudioMode() {
+  const mode = AUDIO_MODES[state.audioMode]?.id;
+  if (mode === "voice") toggleVoiceover();
+  else if (mode === "mic") toggleVoice();
+  else togglePause();
+}
+
+function placeStageTicks() {
+  const tickSpots = [
+    { id: "plan", left: 80.4, top: 18.4 },
+    { id: "mise", left: 80.6, top: 13.2 },
+    { id: "prep", left: 83.6, top: 9.4 },
+    { id: "preheat", left: 87.6, top: 8.8 },
+    { id: "assembly", left: 92.0, top: 9.4 },
+    { id: "cook", left: 94.4, top: 13.4 },
+    { id: "rest", left: 94.2, top: 18.4 },
+  ];
+  els.stageTicks.innerHTML = tickSpots
+    .map((spot) => {
+      const stage = TV_STAGES.find((entry) => entry.id === spot.id);
+      return `<button type="button" class="stage-tick" data-stage="${stage.id}" style="left:${spot.left}%;top:${spot.top}%;">${stage.label}</button>`;
+    })
+    .join("");
+  els.stageTicks.querySelectorAll("[data-stage]").forEach((tick) => {
+    tick.addEventListener("click", () => setStage(tick.dataset.stage));
+  });
+  els.stageKeys.innerHTML = TV_STAGES.map(
+    (stage) => `<button type="button" class="stage-key" data-stage="${stage.id}">${stage.key} ${stage.label}</button>`
+  ).join("");
+  els.stageKeys.querySelectorAll("[data-stage]").forEach((button) => {
+    button.addEventListener("click", () => setStage(button.dataset.stage));
+  });
+}
+
+function bindDials() {
+  dials.stage = bindRotaryDial(els.dialStage, {
+    count: TV_STAGES.length,
+    getIndex: () => stageIndex(state.tvStage),
+    setIndex: (index) => setStage(TV_STAGES[index].id),
+    onPress: () => setStage(nextStageId(state.tvStage)),
+  });
+  dials.cue = bindRotaryDial(els.dialCue, {
+    count: 12,
+    snap: false,
+    getIndex: () => state.cueAngleIndex,
+    setIndex: (index) => {
+      state.cueAngleIndex = index;
+    },
+    onNudge: (dir) => {
+      state.cueAngleIndex = (state.cueAngleIndex + dir + 12) % 12;
+      if (dir > 0) goNext();
+      else goBack();
+    },
+    onPress: () => narrateCurrent(),
+  });
+  dials.audio = bindRotaryDial(els.dialAudio, {
+    count: AUDIO_MODES.length,
+    getIndex: () => state.audioMode,
+    setIndex: (index) => {
+      state.audioMode = index;
+      flashChannel();
+      renderChrome();
+    },
+    onPress: () => activateAudioMode(),
+  });
+}
+
+function bind() {
+  els.openPaste.addEventListener("click", () => els.pasteDeck.scrollIntoView({ behavior: "smooth" }));
+  els.loadSunday.addEventListener("click", () => loadMenu("sundayRoast"));
+  els.loadItalian.addEventListener("click", () => loadMenu("weeknightItalian"));
+  els.voiceoverToggle.addEventListener("click", toggleVoiceover);
+  els.addPasteCard.addEventListener("click", () => {
+    state.pasteCards.push("");
+    renderPasteCards();
+  });
+  els.analyzePlan.addEventListener("click", () => analyzeAndBuild());
+  els.toggleGuide.addEventListener("click", () => {
+    els.formatGuide.hidden = !els.formatGuide.hidden;
+  });
+  els.addRecipe.addEventListener("click", () => {
+    state.recipes = assignColors([...state.recipes, emptyRecipe({ name: `Recipe ${state.recipes.length + 1}` })]);
+    persist();
+    render();
+  });
+  els.clearAll.addEventListener("click", () => {
+    state.recipes = [];
+    state.pasteCards = [""];
+    state.sampleId = null;
+    persist();
+    render();
+  });
+  els.serveTime.addEventListener("change", () => {
+    state.serveTime = combineDateAndTime(new Date(), els.serveTime.value);
+    if (state.serveTime < new Date(Date.now() - 12 * 3600000)) state.serveTime.setDate(state.serveTime.getDate() + 1);
+    persist();
+    render();
+  });
+  ["fallbackPrev", "deckPrev"].forEach((key) => els[key].addEventListener("click", goBack));
+  ["fallbackNext", "deckNext"].forEach((key) => els[key].addEventListener("click", goNext));
+  ["fallbackRepeat", "deckRepeat"].forEach((key) => els[key].addEventListener("click", narrateCurrent));
+  ["fallbackVoice", "deckVoice"].forEach((key) => els[key].addEventListener("click", toggleVoiceover));
+  ["fallbackPause", "deckPause"].forEach((key) => els[key].addEventListener("click", togglePause));
+  els.deckMic.addEventListener("click", toggleVoice);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.target.matches("input, textarea, select")) return;
+    const stage = stageFromKey(event.key);
+    if (stage) {
+      event.preventDefault();
+      setStage(stage);
+    } else if (event.code === "Space" || event.code === "ArrowRight") {
+      event.preventDefault();
+      goNext();
+    } else if (event.code === "ArrowLeft") {
+      event.preventDefault();
+      goBack();
+    } else if (event.key.toLowerCase() === "r") {
+      narrateCurrent();
+    }
+  });
 }
 
 function cacheEls() {
   const ids = [
-    "menu-summary",
-    "menu-glance",
-    "recipe-cards",
-    "format-guide",
-    "paste-input",
-    "parse-status",
-    "toggle-guide",
-    "parse-paste",
+    "open-paste",
     "load-sunday",
     "load-italian",
+    "voiceover-toggle",
+    "tv-frame",
+    "crt-content",
+    "crt-static",
+    "stage-ticks",
+    "dial-stage",
+    "dial-cue",
+    "dial-audio",
+    "led-tts",
+    "led-mic",
+    "led-timer",
+    "stage-keys",
+    "fallback-prev",
+    "fallback-next",
+    "fallback-repeat",
+    "fallback-voice",
+    "fallback-pause",
+    "deck-prev",
+    "deck-next",
+    "deck-repeat",
+    "deck-voice",
+    "deck-mic",
+    "deck-pause",
+    "voice-status",
+    "paste-deck",
+    "serve-time",
+    "toggle-guide",
+    "format-guide",
+    "paste-cards",
+    "add-paste-card",
+    "analyze-plan",
+    "parse-status",
+    "recipe-count",
     "add-recipe",
     "clear-all",
-    "mise-progress-label",
-    "mise-progress-bar",
-    "mise-deadline",
-    "mise-board",
-    "mise-check-all",
-    "mise-uncheck-all",
-    "serve-time",
-    "timeline-warnings",
-    "timeline-stats",
-    "timeline-list",
-    "stage-pills",
-    "stage-graphic",
-    "dish-status-strip",
-    "start-cook-from-timeline",
-    "kitchen-now",
-    "kitchen-serve",
-    "kitchen-mise",
-    "kitchen-progress-bar",
-    "kitchen-progress-label",
-    "kitchen-empty",
-    "kitchen-stage",
-    "kitchen-goto-recipes",
-    "cook-dish-badge",
-    "cook-phase-badge",
-    "cook-effort-badge",
-    "cook-step-time",
-    "cook-step-text",
-    "toggle-ingredients",
-    "cook-ingredients",
-    "timer-digits",
-    "timer-bar",
-    "timer-pause",
-    "timer-plus1",
-    "timer-plus5",
-    "timer-reset",
-    "parallel-timers",
-    "upcoming-steps",
-    "cook-back",
-    "cook-next",
-    "cook-repeat",
-    "tts-toggle",
-    "speech-rate",
-    "voice-toggle",
-    "wake-toggle",
-    "exit-kitchen",
-    "voice-status",
+    "menu-summary",
+    "recipe-cards",
   ];
   ids.forEach((id) => {
     els[id.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = document.getElementById(id);
@@ -923,22 +761,26 @@ function restore() {
     state.recipes = assignColors(saved.recipes);
     state.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
     state.sampleId = saved.sampleId;
+    state.tvStage = saved.settings?.tvStage || "plan";
+    const audioId = saved.settings?.audioMode;
+    state.audioMode = Math.max(0, AUDIO_MODES.findIndex((mode) => mode.id === audioId));
     if (saved.serveTime) state.serveTime = new Date(saved.serveTime);
+    state.pasteCards = state.recipes.map((recipe) => serializeRecipe(recipe));
   }
   els.formatGuide.textContent = PASTE_FORMAT_GUIDE;
-  els.speechRate.value = String(state.settings.speechRate || 1);
-  if (!ttsSupported()) els.ttsToggle.title = "Speech synthesis is not available in this browser.";
-  if (!recognitionSupported()) {
-    els.voiceStatus.textContent =
-      "Hands-free voice needs Web Speech Recognition. The television knobs and keyboard shortcuts still work.";
-  }
+  if (!ttsSupported()) els.voiceStatus.textContent = "Speech synthesis is not available in this browser.";
+  else els.voiceStatus.textContent = `Voiceover ready with ${currentVoiceName()}. Shortcuts: 1–7 stages, Space or Right Arrow next, Left Arrow back, R repeat.`;
 }
 
 function init() {
   cacheEls();
   restore();
+  warmVoices();
+  placeStageTicks();
   bind();
+  bindDials();
   refreshTimeline();
+  if (state.timeline.events[0]) startTimerFor(state.timeline.events[0]);
   render();
   setInterval(tickTimers, 250);
 }
