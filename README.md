@@ -7,13 +7,15 @@ This is a vanilla HTML/CSS/JS app with no build step. GitHub Pages can serve it 
 ## Use
 
 1. Open `index.html` from a local server or GitHub Pages.
-2. Paste as many recipe cards as you like, or load **Sunday Roast** / **Weeknight Italian**.
-3. Click **Analyze & Build Game Plan**. The set tunes to the `PLAN` channel.
-4. Turn the top **STAGE** dial through `PLAN`, `MISE`, `PREP`, `PREHEAT`, `ASSEMBLE`, `COOK`, and `REST`.
-5. Use the middle dial for next / previous / repeat, and the bottom dial for voiceover, mic, and timer.
-6. Keep **Voiceover ON** for cooking-show narration when stages and steps change. **Read Game Plan** is on the PLAN channel.
+2. Tune the TV to **RECIPES**. Import a YouTube or web URL, paste recipe cards, or load **Sunday Roast** / **Weeknight Italian**.
+3. Check the **INGREDIENTS** list, then click **Analyze & Build Game Plan**. The set tunes to the `PLAN` channel.
+4. Turn the top **STAGE** dial through `RECIPES`, `INGREDIENTS`, `PLAN`, `MISE`, `PREP`, `PREHEAT`, `ASSEMBLE`, `COOK`, and `REST`.
+5. Use **+ Next Item** to add ingredients or steps quickly, and **Delete** to remove any card or item.
+6. Save the full menu from **Saved Meals**, then load it later or export JSON for another device.
+7. Use the middle dial for next / previous / repeat, and the bottom dial for voiceover, mic, and timer.
+8. Keep **Voiceover ON** for cooking-show narration when stages and steps change. **Read Game Plan** is on the PLAN channel.
 
-Keyboard: `1`–`7` stages, `Space` or `Right Arrow` next, `Left Arrow` back, `R` repeat.
+Keyboard: `1`–`9` stages, `Space` or `Right Arrow` next, `Left Arrow` back, `R` repeat.
 
 ## Local preview
 

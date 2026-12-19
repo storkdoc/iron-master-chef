@@ -1,9 +1,10 @@
-/** Custom SVG broadcast stage graphics that integrate every dish at once. */
+/** Photoreal broadcast stage cards that integrate every dish at once. */
 
 import { escapeHtml, formatClock } from "./model.js";
 import { TV_STAGES } from "./channels.js";
+import { photoForRecipe } from "./photos.js";
 
-export const STAGES = TV_STAGES.filter((stage) => !["plan", "mise"].includes(stage.id)).map((stage) => ({
+export const STAGES = TV_STAGES.filter((stage) => !["recipes", "ingredients", "plan", "mise"].includes(stage.id)).map((stage) => ({
   id: stage.id,
   label: stage.label,
   short: stage.label,
@@ -47,35 +48,19 @@ function statusWord(status, live) {
   return "N/A";
 }
 
-function stationIcon(stage, item) {
-  const color = item.dish.color;
-  if (stage === "preheat") {
-    return `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="18" y="8" width="84" height="52" rx="8" fill="#241910" stroke="${color}" stroke-width="4"/><rect x="28" y="18" width="64" height="8" fill="#ffb347"/><rect x="28" y="32" width="64" height="8" fill="#ffb347" opacity="0.6"/><circle cx="60" cy="70" r="8" fill="#1a120c" stroke="${color}" stroke-width="3"/></svg>`;
-  }
-  if (stage === "assembly") {
-    return `<svg viewBox="0 0 120 80" aria-hidden="true"><ellipse cx="60" cy="34" rx="40" ry="20" fill="#d8c3a0" stroke="${color}" stroke-width="4"/><rect x="28" y="54" width="64" height="12" rx="3" fill="#8a5a32"/></svg>`;
-  }
-  if (stage === "cook") {
-    const oven = Boolean(item.step?.usesOven || item.dish.ovenWindow);
-    return oven
-      ? `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="22" y="8" width="76" height="52" rx="8" fill="#241910" stroke="${color}" stroke-width="4"/><ellipse cx="60" cy="34" rx="22" ry="10" fill="${color}"/><circle cx="60" cy="70" r="8" fill="none" stroke="${color}" stroke-width="4" stroke-dasharray="${Math.max(2, item.progress * 50)} 50"/></svg>`
-      : `<svg viewBox="0 0 120 80" aria-hidden="true"><ellipse cx="60" cy="36" rx="34" ry="14" fill="#1a120c" stroke="${color}" stroke-width="4"/><ellipse cx="60" cy="34" rx="20" ry="8" fill="${item.status === "active" ? "#c4511a" : "#3a2a20"}"/><circle cx="60" cy="68" r="8" fill="none" stroke="${color}" stroke-width="4" stroke-dasharray="${Math.max(2, item.progress * 50)} 50"/></svg>`;
-  }
-  if (stage === "rest") {
-    return `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="18" y="28" width="84" height="36" rx="10" fill="#3d2a1c" stroke="${color}" stroke-width="4"/><path d="M30 28 Q60 8 90 28" fill="none" stroke="#efe2c8" stroke-width="3"/></svg>`;
-  }
-  return `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="16" y="28" width="88" height="36" rx="8" fill="#c4a574" stroke="${color}" stroke-width="4"/><ellipse cx="60" cy="22" rx="28" ry="12" fill="#efe2c8" stroke="#efe2c8" stroke-width="3"/></svg>`;
-}
-
-export function renderStageGraphic(timeline, stage, cueTime, liveRecipeId = null) {
+export function renderStageGraphic(timeline, stage, cueTime, liveRecipeId = null, sampleId = null) {
   const items = snapshotAllDishes(timeline, stage, cueTime);
-  const stageMeta = TV_STAGES.find((entry) => entry.id === stage) || TV_STAGES[2];
+  const stageMeta = TV_STAGES.find((entry) => entry.id === stage) || TV_STAGES[4];
   const cards = items
     .map((item) => {
       const live = liveRecipeId ? item.dish.recipeId === liveRecipeId : item.status === "active";
       const word = statusWord(item.status, live);
+      const photo = photoForRecipe(
+        { name: item.dish.recipeName, course: item.dish.course, imageUrl: item.dish.imageUrl },
+        sampleId
+      );
       return `<article class="station-card status-${item.status} ${live ? "is-live" : ""}" style="border-color:${escapeHtml(item.dish.color)}">
-        ${stationIcon(stage, item)}
+        <img class="station-photo" src="${escapeHtml(photo)}" alt="${escapeHtml(item.dish.recipeName)}" />
         <strong>${escapeHtml(item.dish.recipeName)}</strong>
         <span>${word}${item.status === "active" || stage === "cook" ? ` · ${Math.round(item.progress * 100)}%` : ""}</span>
         <p>${escapeHtml(item.label)}</p>

@@ -2,7 +2,7 @@
 
 export const PHASES = ["prep", "preheat", "assembly", "cook", "rest"];
 
-export const TV_STAGE_IDS = ["plan", "mise", "prep", "preheat", "assembly", "cook", "rest"];
+export const TV_STAGE_IDS = ["recipes", "ingredients", "plan", "mise", "prep", "preheat", "assembly", "cook", "rest"];
 
 export const COURSES = [
   "Appetizer",
@@ -60,6 +60,11 @@ export function emptyRecipe(overrides = {}) {
     preheatLeadMinutes: null,
     steps: [emptyStep()],
     color: DISH_COLORS[0],
+    sourceUrl: null,
+    sourceKind: null,
+    imageUrl: null,
+    importNote: null,
+    draft: false,
     ...overrides,
   };
 }
@@ -93,6 +98,49 @@ export function miseCounts(recipe) {
     }
   }
   return { total, checked, remaining: total - checked };
+}
+
+export function addCheckItemToRecipe(recipe, key, text) {
+  if (!recipe[key]) recipe[key] = [];
+  const item = emptyCheckItem(String(text || "").trim());
+  recipe[key] = recipe[key].filter((entry) => entry.text?.trim());
+  recipe[key].push(item);
+  return item;
+}
+
+export function removeCheckItemFromRecipe(recipe, key, itemId) {
+  recipe[key] = (recipe[key] || []).filter((entry) => entry.id !== itemId);
+  return recipe;
+}
+
+export function addStepToRecipe(recipe, instruction = "") {
+  const step = emptyStep({ instruction: String(instruction || "").trim() });
+  recipe.steps = [...(recipe.steps || []).filter((entry) => entry.instruction?.trim()), step];
+  return step;
+}
+
+export function removeStepFromRecipe(recipe, stepId) {
+  recipe.steps = (recipe.steps || []).filter((entry) => entry.id !== stepId);
+  return recipe;
+}
+
+export function collectIngredientRows(recipes) {
+  return (recipes || []).flatMap((recipe) =>
+    (recipe.ingredients || [])
+      .filter((item) => item && String(item.text || "").trim())
+      .map((item) => ({
+        recipeId: recipe.id,
+        recipeName: recipe.name,
+        color: recipe.color,
+        item,
+      }))
+  );
+}
+
+export function ingredientCounts(recipes) {
+  const rows = collectIngredientRows(recipes);
+  const checked = rows.filter((row) => row.item.checked).length;
+  return { total: rows.length, checked, remaining: rows.length - checked };
 }
 
 export function allMiseCounts(recipes) {

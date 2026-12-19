@@ -1,13 +1,15 @@
 /** Vintage TV stage channels and rotary-dial helpers. */
 
 export const TV_STAGES = [
-  { id: "plan", label: "PLAN", title: "Game Plan", key: "1" },
-  { id: "mise", label: "MISE", title: "Mise en Place", key: "2" },
-  { id: "prep", label: "PREP", title: "Prep", key: "3" },
-  { id: "preheat", label: "PREHEAT", title: "Preheat", key: "4" },
-  { id: "assembly", label: "ASSEMBLE", title: "Assemble", key: "5" },
-  { id: "cook", label: "COOK", title: "Cook", key: "6" },
-  { id: "rest", label: "REST", title: "Rest", key: "7" },
+  { id: "recipes", label: "RECIPES", title: "Recipe Cards", key: "1" },
+  { id: "ingredients", label: "INGREDIENTS", title: "Ingredients List", key: "2" },
+  { id: "plan", label: "PLAN", title: "Game Plan", key: "3" },
+  { id: "mise", label: "MISE", title: "Mise en Place", key: "4" },
+  { id: "prep", label: "PREP", title: "Prep", key: "5" },
+  { id: "preheat", label: "PREHEAT", title: "Preheat", key: "6" },
+  { id: "assembly", label: "ASSEMBLE", title: "Assemble", key: "7" },
+  { id: "cook", label: "COOK", title: "Cook", key: "8" },
+  { id: "rest", label: "REST", title: "Rest", key: "9" },
 ];
 
 export const COOK_PHASES = ["prep", "preheat", "assembly", "cook", "rest"];
@@ -83,4 +85,15 @@ export function pointerAngle(cx, cy, x, y) {
 
 export function isCookStage(id) {
   return COOK_PHASES.includes(id);
+}
+
+/** Place engraved labels around the stage dial, correcting for the 1016×632 photo aspect. */
+export function stageTickPosition(index, count = TV_STAGES.length, radiusPx = 62) {
+  const angle = detentAngle(index, count);
+  const rad = (angle * Math.PI) / 180;
+  const dx = radiusPx * Math.sin(rad);
+  const dy = -radiusPx * Math.cos(rad);
+  const left = TV_LAYOUT.dials.stage.cx + (dx / TV_LAYOUT.image.width) * 100;
+  const top = TV_LAYOUT.dials.stage.cy + (dy / TV_LAYOUT.image.height) * 100;
+  return { left, top, angle };
 }

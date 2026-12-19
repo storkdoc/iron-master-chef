@@ -22,11 +22,34 @@
         </div>
         <div class="studio-actions">
           <button type="button" class="btn btn-hot" id="open-paste">Paste Recipe Cards</button>
+          <button type="button" class="btn" id="open-meals">Saved Meals</button>
           <button type="button" class="btn" id="load-sunday">Sunday Roast</button>
           <button type="button" class="btn" id="load-italian">Weeknight Italian</button>
           <button type="button" class="btn" id="voiceover-toggle" aria-pressed="true">Voiceover ON</button>
         </div>
       </header>
+
+      <aside id="meals-drawer" class="meals-drawer" hidden>
+        <div class="meals-drawer-panel">
+          <header class="panel-head">
+            <div>
+              <h2>Saved Meals</h2>
+              <p class="muted">Save the full menu, then load it later on this phone or desktop.</p>
+            </div>
+            <button type="button" class="btn" id="close-meals">Close</button>
+          </header>
+          <div class="saved-save-row">
+            <input type="text" id="meal-name-input" placeholder="Sunday Roast Dinner" />
+            <button type="button" class="btn btn-hot" id="save-meal-btn">Save Meal</button>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-small" id="export-meals">Export JSON</button>
+            <button type="button" class="btn btn-small" id="import-meals">Import JSON</button>
+            <input type="file" id="import-meals-file" accept="application/json" hidden />
+          </div>
+          <div id="meals-list" class="meals-list"></div>
+        </div>
+      </aside>
 
       <main>
         <section class="tv-hero" aria-label="Vintage tube television">
@@ -80,14 +103,14 @@
             <button type="button" class="btn btn-xl" id="deck-mic">Mic OFF</button>
             <button type="button" class="btn btn-xl" id="deck-pause">Pause timer</button>
           </div>
-          <p id="voice-status" class="voice-status">Voiceover ready. Shortcuts: 1–7 stages, Space or Right Arrow next, Left Arrow back, R repeat.</p>
+          <p id="voice-status" class="voice-status">Voiceover ready. Shortcuts: 1–9 stages, Space or Right Arrow next, Left Arrow back, R repeat.</p>
         </section>
 
         <section class="panel paste-deck" id="paste-deck">
           <div class="panel-head">
             <div>
               <h2>Paste Recipe Cards</h2>
-              <p>Paste one recipe per card, or bulk-paste several messy recipes at once. Iron Master Chef digests every dish together.</p>
+              <p>Import a YouTube or web URL, paste one recipe per card, or bulk-paste several messy recipes at once.</p>
             </div>
             <div class="row-actions">
               <label class="field serve-field">
@@ -97,6 +120,14 @@
               <button type="button" class="btn" id="toggle-guide">Format guide</button>
             </div>
           </div>
+          <form class="url-import deck-import" id="deck-url-import">
+            <label>
+              <span>Import from YouTube or Web URL</span>
+              <input type="url" id="import-url-input" placeholder="https://www.youtube.com/watch?v=… or a recipe page" />
+            </label>
+            <button type="button" class="btn btn-hot" id="import-url-btn">Import URL</button>
+          </form>
+          <p id="import-status" class="muted"></p>
           <pre id="format-guide" class="guide" hidden></pre>
           <div id="paste-cards" class="paste-cards"></div>
           <div class="row-actions">
@@ -122,13 +153,16 @@
 
     <template id="recipe-card-template">
       <article class="recipe-card">
+        <img class="recipe-photo" alt="" />
         <header class="recipe-card-head">
           <span class="count-badge recipe-index">1</span>
           <input class="recipe-name" type="text" aria-label="Recipe name" />
           <select class="recipe-course" aria-label="Course type"></select>
-          <button type="button" class="btn btn-small recipe-edit">Edit paste</button>
-          <button type="button" class="btn btn-small btn-ghost recipe-delete">Remove</button>
+          <button type="button" class="btn btn-small recipe-edit">Edit</button>
+          <button type="button" class="btn btn-small btn-danger recipe-delete">Delete</button>
         </header>
+        <p class="recipe-source" hidden></p>
+        <p class="recipe-import-note" hidden></p>
         <div class="recipe-meta">
           <label>Oven °<input class="recipe-oven-temp" type="number" min="0" placeholder="425" /></label>
           <label>Unit
@@ -138,27 +172,40 @@
             </select>
           </label>
           <label>Preheat lead (min)<input class="recipe-preheat" type="number" min="0" placeholder="15" /></label>
+          <label>Photo URL<input class="recipe-image-url" type="url" placeholder="https://" /></label>
         </div>
         <div class="mise-edit-grid">
           <div>
             <h4>Ingredients</h4>
             <div class="check-editor ingredients-editor"></div>
-            <button type="button" class="btn btn-small add-ingredient">Add ingredient</button>
+            <div class="quick-add quick-ingredient">
+              <input type="text" placeholder="Next ingredient" />
+              <button type="button" class="btn btn-small btn-hot add-ingredient">+ Next Item</button>
+            </div>
           </div>
           <div>
             <h4>Tools</h4>
             <div class="check-editor tools-editor"></div>
-            <button type="button" class="btn btn-small add-tool">Add tool</button>
+            <div class="quick-add quick-tool">
+              <input type="text" placeholder="Next tool" />
+              <button type="button" class="btn btn-small add-tool">+ Next Item</button>
+            </div>
           </div>
           <div>
             <h4>Prep items</h4>
             <div class="check-editor prep-editor"></div>
-            <button type="button" class="btn btn-small add-prep">Add prep item</button>
+            <div class="quick-add quick-prep">
+              <input type="text" placeholder="Next prep item" />
+              <button type="button" class="btn btn-small add-prep">+ Next Item</button>
+            </div>
           </div>
         </div>
         <h4>Steps</h4>
         <div class="steps-editor"></div>
-        <button type="button" class="btn btn-small add-step">Add step</button>
+        <div class="quick-add">
+          <input class="quick-step-input" type="text" placeholder="Next step" />
+          <button type="button" class="btn btn-small btn-hot add-step">+ Next Item</button>
+        </div>
       </article>
     </template>
 

@@ -1,28 +1,50 @@
 import { playChannelStatic, playChime, playRotaryClick, unlockAudio } from "./audio.js";
-import { gamePlanScript, renderCookChannel, renderMiseChannel, renderPlanChannel, renderWelcomeChannel, stageAnnouncement, stepAnnouncement } from "./broadcast.js";
+import {
+  gamePlanScript,
+  renderCookChannel,
+  renderIngredientsChannel,
+  renderMiseChannel,
+  renderPlanChannel,
+  renderRecipesChannel,
+  stageAnnouncement,
+  stepAnnouncement,
+} from "./broadcast.js";
 import {
   AUDIO_MODES,
   TV_STAGES,
-  detentAngle,
   isCookStage,
   nextStageId,
   stageFromKey,
   stageIndex,
 } from "./channels.js";
 import { bindRotaryDial } from "./dials.js";
+import { importRecipeFromUrl } from "./importer.js";
+import {
+  deleteMeal,
+  exportMealsJson,
+  importMealsJson,
+  listSavedMeals,
+  loadMeal,
+  saveMeal,
+  snapshotMeal,
+  suggestMealName,
+} from "./meals.js";
 import {
   COURSES,
   PHASES,
+  addCheckItemToRecipe,
+  addStepToRecipe,
   assignColors,
   combineDateAndTime,
-  emptyCheckItem,
   emptyRecipe,
-  emptyStep,
   escapeHtml,
   formatClock,
+  removeCheckItemFromRecipe,
+  removeStepFromRecipe,
   toTimeInputValue,
 } from "./model.js";
 import { PASTE_FORMAT_GUIDE, parseRecipeCards, parseRecipes, serializeRecipe } from "./parser.js";
+import { bindPhotoFallbacks, photoForMeal, photoForRecipe } from "./photos.js";
 import { SAMPLE_MENUS, loadSampleMenu } from "./samples.js";
 import { createVoiceController, currentVoiceName, recognitionSupported, speak, stopSpeaking, ttsSupported, warmVoices } from "./speech.js";
 import { DEFAULT_SETTINGS, loadState, saveState } from "./storage.js";
@@ -36,13 +58,16 @@ const state = {
   sampleId: null,
   timeline: null,
   cookIndex: 0,
-  tvStage: "plan",
+  tvStage: "recipes",
   audioMode: 0,
   cueAngleIndex: 0,
   timer: { stepId: null, remainingMs: 0, durationMs: 0, running: false, endsAt: 0 },
   parallel: [],
   voice: null,
   staticTimer: null,
+  importStatus: "",
+  mealsOpen: false,
+  focusSelector: null,
 };
 
 const els = {};
@@ -104,7 +129,7 @@ function jumpCookIndexForStage(stage) {
 }
 
 function setStage(stage, { announce = true, flash = true } = {}) {
-  const next = TV_STAGES.some((entry) => entry.id === stage) ? stage : "plan";
+  const next = TV_STAGES.some((entry) => entry.id === stage) ? stage : "recipes";
   const changed = next !== state.tvStage;
   state.tvStage = next;
   jumpCookIndexForStage(next);
@@ -120,9 +145,22 @@ function render() {
   renderRecipes();
   renderBroadcast();
   renderChrome();
+  renderMealsDrawer();
   dials.stage?.refresh();
   dials.cue?.refresh();
   dials.audio?.refresh();
+  restoreFocus();
+  bindPhotoFallbacks(document);
+}
+
+function restoreFocus() {
+  if (!state.focusSelector) return;
+  const node = document.querySelector(state.focusSelector);
+  if (node) {
+    node.focus();
+    if (typeof node.select === "function" && node.matches("input[type=text], input[type=url]")) node.select();
+  }
+  state.focusSelector = null;
 }
 
 function renderChrome() {
@@ -144,17 +182,52 @@ function renderChrome() {
   els.stageKeys.querySelectorAll("[data-stage]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.stage === state.tvStage);
   });
+  if (els.importStatus) els.importStatus.textContent = state.importStatus;
+}
+
+function suggestedName() {
+  return suggestMealName(state.recipes, state.sampleId);
 }
 
 function renderBroadcast() {
   const timeline = state.timeline;
+  if (state.tvStage === "recipes") {
+    els.crtContent.innerHTML = renderRecipesChannel({
+      recipes: state.recipes,
+      pasteCards: state.pasteCards,
+      importStatus: state.importStatus,
+      meals: listSavedMeals(),
+      suggestedName: suggestedName(),
+      sampleId: state.sampleId,
+    });
+    bindRecipesChannel();
+    return;
+  }
+  if (state.tvStage === "ingredients") {
+    els.crtContent.innerHTML = renderIngredientsChannel(state.recipes);
+    bindIngredientsChannel();
+    return;
+  }
   if (!state.recipes.length) {
-    els.crtContent.innerHTML = renderWelcomeChannel();
+    els.crtContent.innerHTML = renderRecipesChannel({
+      recipes: [],
+      pasteCards: state.pasteCards,
+      importStatus: state.importStatus,
+      meals: listSavedMeals(),
+      suggestedName: suggestedName(),
+      sampleId: state.sampleId,
+    });
+    bindRecipesChannel();
     return;
   }
   if (state.tvStage === "plan") {
-    els.crtContent.innerHTML = renderPlanChannel(timeline, state.recipes);
+    els.crtContent.innerHTML = renderPlanChannel(timeline, state.recipes, {
+      meals: listSavedMeals(),
+      suggestedName: suggestedName(),
+      sampleId: state.sampleId,
+    });
     els.crtContent.querySelector("#read-game-plan")?.addEventListener("click", readGamePlan);
+    bindSavedMealControls(els.crtContent);
     return;
   }
   if (state.tvStage === "mise") {
@@ -175,18 +248,288 @@ function renderBroadcast() {
     cookIndex: Math.max(0, cookIndex),
     timer: state.timer,
     upcoming: timeline.events.slice(Math.max(0, cookIndex) + 1, Math.max(0, cookIndex) + 5),
+    sampleId: state.sampleId,
+    recipes: state.recipes,
+  });
+}
+
+function bindUrlImport(root) {
+  root.querySelectorAll("[data-url-import]").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = form.querySelector("input[name=url], input[type=url]");
+      await runUrlImport(input?.value || "");
+    });
+  });
+}
+
+async function runUrlImport(raw) {
+  state.importStatus = "Importing recipe…";
+  renderChrome();
+  const result = await importRecipeFromUrl(raw);
+  if (!result.recipe) {
+    state.importStatus = result.message;
+    render();
+    return;
+  }
+  state.recipes = assignColors([...state.recipes, result.recipe]);
+  state.pasteCards = [...state.pasteCards.filter((card) => card.trim()), serializeRecipe(result.recipe)];
+  state.sampleId = null;
+  state.importStatus = result.message;
+  persist();
+  refreshTimeline();
+  setStage("recipes", { announce: false, flash: true });
+}
+
+function bindSavedMealControls(root) {
+  root.querySelector("[data-save-meal]")?.addEventListener("click", () => {
+    const name = root.querySelector("[data-meal-name]")?.value || suggestedName();
+    saveCurrentMeal(name);
+  });
+  root.querySelector("[data-open-meals]")?.addEventListener("click", () => toggleMealsDrawer(true));
+  root.querySelectorAll("[data-load-meal]").forEach((button) => {
+    button.addEventListener("click", () => restoreSavedMeal(button.dataset.loadMeal));
+  });
+  root.querySelectorAll("[data-delete-meal]").forEach((button) => {
+    button.addEventListener("click", () => {
+      deleteMeal(button.dataset.deleteMeal);
+      render();
+    });
+  });
+}
+
+function saveCurrentMeal(name) {
+  if (!state.recipes.length) {
+    state.importStatus = "Add recipes before saving a meal.";
+    render();
+    return;
+  }
+  saveMeal(
+    snapshotMeal({
+      name: name || suggestedName(),
+      recipes: state.recipes,
+      serveTime: state.serveTime.toISOString(),
+      sampleId: state.sampleId,
+      miseView: state.settings.miseView,
+    })
+  );
+  state.importStatus = `Saved meal “${name || suggestedName()}”.`;
+  render();
+}
+
+function restoreSavedMeal(id) {
+  const meal = loadMeal(id);
+  if (!meal) return;
+  state.recipes = assignColors(meal.recipes || []);
+  state.sampleId = meal.sampleId || null;
+  state.pasteCards = state.recipes.map((recipe) => serializeRecipe(recipe));
+  if (meal.serveTime) state.serveTime = new Date(meal.serveTime);
+  if (meal.miseView) state.settings.miseView = meal.miseView;
+  persist();
+  refreshTimeline();
+  state.cookIndex = 0;
+  if (state.timeline.events[0]) startTimerFor(state.timeline.events[0]);
+  toggleMealsDrawer(false);
+  setStage("plan", { announce: true, flash: true });
+}
+
+function bindRecipesChannel() {
+  const root = els.crtContent;
+  bindUrlImport(root);
+  bindSavedMealControls(root);
+  root.querySelector("[data-analyze-plan]")?.addEventListener("click", () => analyzeAndBuild());
+  root.querySelectorAll("[data-crt-paste]").forEach((area) => {
+    area.addEventListener("input", () => {
+      state.pasteCards[Number(area.dataset.crtPaste)] = area.value;
+    });
+  });
+  bindRecipeEditors(root);
+}
+
+function bindRecipeEditors(root) {
+  root.querySelectorAll("[data-edit-name]").forEach((input) => {
+    input.addEventListener("change", () => updateRecipe(input.dataset.editName, { name: input.value }));
+  });
+  root.querySelectorAll("[data-edit-course]").forEach((input) => {
+    input.addEventListener("change", () => updateRecipe(input.dataset.editCourse, { course: input.value }));
+  });
+  root.querySelectorAll("[data-edit-oven]").forEach((input) => {
+    input.addEventListener("change", () => updateRecipe(input.dataset.editOven, { ovenTemp: input.value ? Number(input.value) : null }));
+  });
+  root.querySelectorAll("[data-edit-preheat]").forEach((input) => {
+    input.addEventListener("change", () =>
+      updateRecipe(input.dataset.editPreheat, { preheatLeadMinutes: input.value ? Number(input.value) : null })
+    );
+  });
+  root.querySelectorAll("[data-edit-image]").forEach((input) => {
+    input.addEventListener("change", () => updateRecipe(input.dataset.editImage, { imageUrl: input.value.trim() || null }));
+  });
+  root.querySelectorAll("[data-delete-recipe]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.recipes = state.recipes.filter((recipe) => recipe.id !== button.dataset.deleteRecipe);
+      persist();
+      render();
+    });
+  });
+  root.querySelectorAll("[data-edit-recipe]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const recipe = findRecipe(button.dataset.editRecipe);
+      if (!recipe) return;
+      state.pasteCards = [serializeRecipe(recipe)];
+      renderPasteCards();
+      els.pasteDeck.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  root.querySelectorAll("[data-edit-ingredient]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const recipe = findRecipe(input.dataset.editIngredient);
+      const item = recipe?.ingredients.find((entry) => entry.id === input.dataset.itemId);
+      if (item) item.text = input.value;
+      persist();
+    });
+  });
+  root.querySelectorAll("[data-delete-ingredient]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const recipe = findRecipe(button.dataset.deleteIngredient);
+      if (!recipe) return;
+      removeCheckItemFromRecipe(recipe, "ingredients", button.dataset.itemId);
+      persist();
+      render();
+    });
+  });
+  root.querySelectorAll("[data-next-ingredient]").forEach((button) => {
+    button.addEventListener("click", () => addIngredientFromInput(button.dataset.nextIngredient, root.querySelector(`[data-quick-ingredient="${button.dataset.nextIngredient}"]`)));
+  });
+  root.querySelectorAll("[data-quick-ingredient]").forEach((input) => {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addIngredientFromInput(input.dataset.quickIngredient, input);
+      }
+    });
+  });
+  root.querySelectorAll("[data-edit-step]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const step = findRecipe(input.dataset.editStep)?.steps.find((entry) => entry.id === input.dataset.stepId);
+      if (step) step.instruction = input.value;
+      persist();
+    });
+  });
+  root.querySelectorAll("[data-edit-step-min]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const step = findRecipe(input.dataset.editStepMin)?.steps.find((entry) => entry.id === input.dataset.stepId);
+      if (step) step.durationMinutes = Number(input.value) || 0;
+      persist();
+    });
+  });
+  root.querySelectorAll("[data-edit-step-phase]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const step = findRecipe(input.dataset.editStepPhase)?.steps.find((entry) => entry.id === input.dataset.stepId);
+      if (step) step.phase = input.value;
+      persist();
+    });
+  });
+  root.querySelectorAll("[data-delete-step]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const recipe = findRecipe(button.dataset.deleteStep);
+      if (!recipe) return;
+      removeStepFromRecipe(recipe, button.dataset.stepId);
+      persist();
+      render();
+    });
+  });
+  root.querySelectorAll("[data-next-step]").forEach((button) => {
+    button.addEventListener("click", () => addStepFromInput(button.dataset.nextStep, root.querySelector(`[data-quick-step="${button.dataset.nextStep}"]`)));
+  });
+  root.querySelectorAll("[data-quick-step]").forEach((input) => {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addStepFromInput(input.dataset.quickStep, input);
+      }
+    });
+  });
+  root.querySelectorAll("[data-parse-draft]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const recipe = findRecipe(button.dataset.parseDraft);
+      const text = root.querySelector(`[data-draft-paste="${button.dataset.parseDraft}"]`)?.value || "";
+      const parsed = parseRecipes(text)[0];
+      if (!recipe || !parsed) {
+        state.importStatus = "Paste a title plus ingredients or directions into the draft card.";
+        render();
+        return;
+      }
+      Object.assign(recipe, parsed, {
+        id: recipe.id,
+        sourceUrl: recipe.sourceUrl,
+        sourceKind: recipe.sourceKind,
+        imageUrl: recipe.imageUrl || parsed.imageUrl,
+        importNote: null,
+        draft: false,
+        color: recipe.color,
+      });
+      persist();
+      render();
+    });
+  });
+  root.querySelectorAll("input[type=checkbox][data-item-id]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const recipe = findRecipe(checkbox.dataset.recipeId);
+      const item = recipe?.[checkbox.dataset.group]?.find((entry) => entry.id === checkbox.dataset.itemId);
+      if (item) item.checked = checkbox.checked;
+      persist();
+    });
+  });
+}
+
+function addIngredientFromInput(recipeId, input) {
+  const recipe = findRecipe(recipeId);
+  const text = input?.value.trim();
+  if (!recipe || !text) return;
+  addCheckItemToRecipe(recipe, "ingredients", text);
+  persist();
+  state.focusSelector = input.id ? `#${input.id}` : `[data-quick-ingredient="${recipeId}"]`;
+  render();
+}
+
+function addStepFromInput(recipeId, input) {
+  const recipe = findRecipe(recipeId);
+  const text = input?.value.trim();
+  if (!recipe || !text) return;
+  addStepToRecipe(recipe, text);
+  persist();
+  state.focusSelector = `[data-quick-step="${recipeId}"]`;
+  render();
+}
+
+function bindIngredientsChannel() {
+  const root = els.crtContent;
+  bindRecipeEditors(root);
+  const add = () => {
+    const dishId = root.querySelector("[data-ingredient-dish]")?.value;
+    const input = root.querySelector("[data-quick-meal-ingredient]");
+    addIngredientFromInput(dishId, input);
+    state.focusSelector = "#ing-quick-input";
+  };
+  root.querySelector("[data-next-meal-ingredient]")?.addEventListener("click", add);
+  root.querySelector("[data-quick-meal-ingredient]")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      add();
+    }
   });
 }
 
 function bindMiseChecks() {
-  els.crtContent.querySelectorAll("[data-mise-view]").forEach((button) => {
+  const root = els.crtContent;
+  root.querySelectorAll("[data-mise-view]").forEach((button) => {
     button.addEventListener("click", () => {
       state.settings.miseView = button.dataset.miseView;
       persist();
       renderBroadcast();
     });
   });
-  els.crtContent.querySelectorAll("input[type=checkbox]").forEach((checkbox) => {
+  root.querySelectorAll("input[type=checkbox]").forEach((checkbox) => {
     checkbox.addEventListener("change", () => {
       const recipe = findRecipe(checkbox.dataset.recipeId);
       const item = recipe?.[checkbox.dataset.group]?.find((entry) => entry.id === checkbox.dataset.itemId);
@@ -196,6 +539,41 @@ function bindMiseChecks() {
       renderRecipes();
     });
   });
+  root.querySelectorAll("[data-edit-mise]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const recipe = findRecipe(input.dataset.editMise);
+      const item = recipe?.[input.dataset.group]?.find((entry) => entry.id === input.dataset.itemId);
+      if (item) item.text = input.value;
+      persist();
+    });
+  });
+  root.querySelectorAll("[data-delete-mise]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const recipe = findRecipe(button.dataset.deleteMise);
+      if (!recipe) return;
+      removeCheckItemFromRecipe(recipe, button.dataset.group, button.dataset.itemId);
+      persist();
+      render();
+    });
+  });
+  const add = () => {
+    const recipe = findRecipe(root.querySelector("[data-mise-dish]")?.value);
+    const group = root.querySelector("[data-mise-group]")?.value || "ingredients";
+    const input = root.querySelector("[data-quick-mise]");
+    const text = input?.value.trim();
+    if (!recipe || !text) return;
+    addCheckItemToRecipe(recipe, group, text);
+    persist();
+    state.focusSelector = "#mise-quick-input";
+    render();
+  };
+  root.querySelector("[data-next-mise]")?.addEventListener("click", add);
+  root.querySelector("[data-quick-mise]")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      add();
+    }
+  });
 }
 
 function renderPasteCards() {
@@ -204,7 +582,7 @@ function renderPasteCards() {
       (text, index) => `<article class="paste-card">
         <header>
           <strong>Recipe card ${index + 1}</strong>
-          <button type="button" class="btn btn-small btn-ghost" data-remove-paste="${index}">Remove</button>
+          <button type="button" class="btn btn-small btn-danger" data-remove-paste="${index}">Delete</button>
         </header>
         <textarea data-paste-index="${index}" rows="8" placeholder="Paste a recipe card here. Messy website, blog, or Notes text is fine.">${escapeHtml(text)}</textarea>
       </article>`
@@ -246,6 +624,9 @@ function buildRecipeCard(recipe, index) {
   node.dataset.recipeId = recipe.id;
   node.style.borderTop = `5px solid ${recipe.color}`;
   node.querySelector(".recipe-index").textContent = String(index + 1);
+  const photo = node.querySelector(".recipe-photo");
+  photo.src = photoForRecipe(recipe, state.sampleId);
+  photo.alt = recipe.name;
   const nameInput = node.querySelector(".recipe-name");
   const courseSelect = node.querySelector(".recipe-course");
   nameInput.value = recipe.name;
@@ -259,6 +640,17 @@ function buildRecipeCard(recipe, index) {
   node.querySelector(".recipe-oven-temp").value = recipe.ovenTemp ?? "";
   node.querySelector(".recipe-oven-unit").value = recipe.ovenUnit || "F";
   node.querySelector(".recipe-preheat").value = recipe.preheatLeadMinutes ?? "";
+  node.querySelector(".recipe-image-url").value = recipe.imageUrl || "";
+  const source = node.querySelector(".recipe-source");
+  if (recipe.sourceUrl) {
+    source.hidden = false;
+    source.innerHTML = `Source: <a href="${escapeHtml(recipe.sourceUrl)}" target="_blank" rel="noreferrer">${escapeHtml(recipe.sourceUrl)}</a>`;
+  }
+  const note = node.querySelector(".recipe-import-note");
+  if (recipe.importNote) {
+    note.hidden = false;
+    note.textContent = recipe.importNote;
+  }
   fillCheckEditor(node.querySelector(".ingredients-editor"), recipe, "ingredients");
   fillCheckEditor(node.querySelector(".tools-editor"), recipe, "tools");
   fillCheckEditor(node.querySelector(".prep-editor"), recipe, "prepItems");
@@ -274,6 +666,10 @@ function buildRecipeCard(recipe, index) {
   node.querySelector(".recipe-preheat").addEventListener("change", (event) => {
     updateRecipe(recipe.id, { preheatLeadMinutes: event.target.value ? Number(event.target.value) : null });
   });
+  node.querySelector(".recipe-image-url").addEventListener("change", (event) => {
+    updateRecipe(recipe.id, { imageUrl: event.target.value.trim() || null });
+    photo.src = photoForRecipe(findRecipe(recipe.id), state.sampleId);
+  });
   node.querySelector(".recipe-delete").addEventListener("click", () => {
     state.recipes = state.recipes.filter((item) => item.id !== recipe.id);
     persist();
@@ -284,15 +680,46 @@ function buildRecipeCard(recipe, index) {
     renderPasteCards();
     els.pasteDeck.scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  node.querySelector(".add-ingredient").addEventListener("click", () => addCheckItem(recipe.id, "ingredients"));
-  node.querySelector(".add-tool").addEventListener("click", () => addCheckItem(recipe.id, "tools"));
-  node.querySelector(".add-prep").addEventListener("click", () => addCheckItem(recipe.id, "prepItems"));
-  node.querySelector(".add-step").addEventListener("click", () => {
-    findRecipe(recipe.id).steps.push(emptyStep());
+  bindQuickAdd(node.querySelector(".quick-ingredient"), recipe.id, "ingredients");
+  bindQuickAdd(node.querySelector(".quick-tool"), recipe.id, "tools");
+  bindQuickAdd(node.querySelector(".quick-prep"), recipe.id, "prepItems");
+  const stepInput = node.querySelector(".quick-step-input");
+  const addStep = () => {
+    const text = stepInput.value.trim();
+    if (!text) return;
+    addStepToRecipe(findRecipe(recipe.id), text);
     persist();
+    state.focusSelector = `[data-recipe-id="${recipe.id}"] .quick-step-input`;
     render();
+  };
+  node.querySelector(".add-step").addEventListener("click", addStep);
+  stepInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addStep();
+    }
   });
   return node;
+}
+
+function bindQuickAdd(wrap, recipeId, key) {
+  const input = wrap.querySelector("input");
+  const button = wrap.querySelector("button");
+  const add = () => {
+    const text = input.value.trim();
+    if (!text) return;
+    addCheckItemToRecipe(findRecipe(recipeId), key, text);
+    persist();
+    state.focusSelector = `[data-recipe-id="${recipeId}"] .quick-${key === "prepItems" ? "prep" : key === "tools" ? "tool" : "ingredient"} input`;
+    render();
+  };
+  button.addEventListener("click", add);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      add();
+    }
+  });
 }
 
 function fillCheckEditor(container, recipe, key) {
@@ -302,7 +729,7 @@ function fillCheckEditor(container, recipe, key) {
     row.className = "check-row";
     row.innerHTML = `<input type="checkbox" ${item.checked ? "checked" : ""} />
       <input type="text" value="${escapeHtml(item.text)}" />
-      <button type="button" class="btn btn-small btn-ghost">×</button>`;
+      <button type="button" class="btn btn-small btn-danger">Delete</button>`;
     const [checkbox, text] = row.querySelectorAll("input");
     checkbox.addEventListener("change", () => {
       item.checked = checkbox.checked;
@@ -314,7 +741,7 @@ function fillCheckEditor(container, recipe, key) {
       persist();
     });
     row.querySelector("button").addEventListener("click", () => {
-      recipe[key] = recipe[key].filter((entry) => entry.id !== item.id);
+      removeCheckItemFromRecipe(recipe, key, item.id);
       persist();
       render();
     });
@@ -336,7 +763,7 @@ function fillStepsEditor(container, recipe) {
         <option value="passive" ${!step.active ? "selected" : ""}>Unattended</option>
       </select>
       <label><input type="checkbox" ${step.usesOven ? "checked" : ""} /> Oven</label>
-      <button type="button" class="btn btn-small btn-ghost">×</button>`;
+      <button type="button" class="btn btn-small btn-danger">Delete</button>`;
     const [instruction, duration, phase, effort] = row.querySelectorAll("input, select");
     const oven = row.querySelector('input[type="checkbox"]');
     instruction.addEventListener("input", () => {
@@ -360,7 +787,7 @@ function fillStepsEditor(container, recipe) {
       persist();
     });
     row.querySelector("button").addEventListener("click", () => {
-      recipe.steps = recipe.steps.filter((entry) => entry.id !== step.id);
+      removeStepFromRecipe(recipe, step.id);
       persist();
       render();
     });
@@ -380,12 +807,6 @@ function updateRecipe(id, patch) {
   refreshTimeline();
 }
 
-function addCheckItem(recipeId, key) {
-  findRecipe(recipeId)[key].push(emptyCheckItem(""));
-  persist();
-  render();
-}
-
 function loadMenu(sampleId) {
   state.recipes = assignColors(loadSampleMenu(sampleId));
   state.sampleId = sampleId;
@@ -394,7 +815,12 @@ function loadMenu(sampleId) {
   if (hint) state.serveTime = combineDateAndTime(new Date(), hint);
   if (state.serveTime < new Date()) state.serveTime.setDate(state.serveTime.getDate() + 1);
   persist();
-  analyzeAndBuild({ announce: true });
+  refreshTimeline();
+  state.cookIndex = 0;
+  if (state.timeline.events[0]) startTimerFor(state.timeline.events[0]);
+  els.parseStatus.textContent = `Loaded ${SAMPLE_MENUS[sampleId]?.name || "sample dinner"}.`;
+  setStage("plan", { announce: true, flash: true });
+  els.tvFrame.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function analyzeAndBuild({ announce = true } = {}) {
@@ -405,7 +831,15 @@ function analyzeAndBuild({ announce = true } = {}) {
       els.parseStatus.textContent = "No recipes found. Paste a title plus ingredients or directions and try again.";
       return;
     }
-    state.recipes = assignColors(parsed);
+    const previous = state.recipes;
+    state.recipes = assignColors(
+      parsed.map((recipe, index) => ({
+        ...recipe,
+        imageUrl: recipe.imageUrl || previous[index]?.imageUrl || photoForRecipe(recipe, state.sampleId),
+        sourceUrl: previous[index]?.sourceUrl || recipe.sourceUrl,
+        sourceKind: previous[index]?.sourceKind || recipe.sourceKind,
+      }))
+    );
     state.sampleId = null;
     els.parseStatus.textContent = `Built a game plan from ${parsed.length} recipe${parsed.length === 1 ? "" : "s"}.`;
   } else if (!state.recipes.length) {
@@ -460,6 +894,14 @@ function tickTimers() {
 }
 
 function goNext() {
+  if (state.tvStage === "recipes") {
+    setStage("ingredients");
+    return;
+  }
+  if (state.tvStage === "ingredients") {
+    setStage("plan");
+    return;
+  }
   if (!state.timeline?.events.length) {
     setStage(nextStageId(state.tvStage));
     return;
@@ -489,6 +931,14 @@ function goNext() {
 }
 
 function goBack() {
+  if (state.tvStage === "ingredients") {
+    setStage("recipes");
+    return;
+  }
+  if (state.tvStage === "plan") {
+    setStage("ingredients");
+    return;
+  }
   if (state.tvStage === "mise") {
     setStage("plan");
     return;
@@ -514,8 +964,8 @@ function narrateCurrent() {
     readGamePlan();
     return;
   }
-  if (state.tvStage === "mise") {
-    speakNow(stageAnnouncement("mise", state.timeline, currentEvent()));
+  if (["recipes", "ingredients", "mise"].includes(state.tvStage)) {
+    speakNow(stageAnnouncement(state.tvStage, state.timeline, currentEvent()));
     return;
   }
   speakNow(stepAnnouncement(currentEvent()));
@@ -591,19 +1041,34 @@ function activateAudioMode() {
 }
 
 function placeStageTicks() {
-  const tickSpots = [
-    { id: "plan", left: 80.4, top: 18.4 },
-    { id: "mise", left: 80.6, top: 13.2 },
-    { id: "prep", left: 83.6, top: 9.4 },
-    { id: "preheat", left: 87.6, top: 8.8 },
-    { id: "assembly", left: 92.0, top: 9.4 },
-    { id: "cook", left: 94.4, top: 13.4 },
-    { id: "rest", left: 94.2, top: 18.4 },
-  ];
+  const compact = window.matchMedia("(max-width: 900px)").matches;
+  const tickSpots = compact
+    ? [
+        { id: "recipes", left: 83.6, top: 22.6, side: "left", short: "REC" },
+        { id: "ingredients", left: 83.4, top: 17.8, side: "left", short: "INGR" },
+        { id: "plan", left: 83.2, top: 13.2, side: "left", short: "PLAN" },
+        { id: "mise", left: 83.8, top: 9.0, side: "left", short: "MISE" },
+        { id: "prep", left: 87.6, top: 8.0, side: "top", short: "PREP" },
+        { id: "preheat", left: 91.4, top: 9.0, side: "right", short: "HEAT" },
+        { id: "assembly", left: 92.0, top: 13.2, side: "right", short: "ASSY" },
+        { id: "cook", left: 91.8, top: 17.8, side: "right", short: "COOK" },
+        { id: "rest", left: 91.6, top: 22.6, side: "right", short: "REST" },
+      ]
+    : [
+        { id: "recipes", left: 84.1, top: 20.7, side: "left", short: "REC" },
+        { id: "ingredients", left: 84.3, top: 16.3, side: "left", short: "INGR" },
+        { id: "plan", left: 83.8, top: 12.5, side: "left", short: "PLAN" },
+        { id: "mise", left: 84.6, top: 9.7, side: "left", short: "MISE" },
+        { id: "prep", left: 87.6, top: 9.15, side: "top", short: "PREP" },
+        { id: "preheat", left: 90.7, top: 9.7, side: "right", short: "HEAT" },
+        { id: "assembly", left: 91.7, top: 12.5, side: "right", short: "ASSY" },
+        { id: "cook", left: 91.5, top: 16.3, side: "right", short: "COOK" },
+        { id: "rest", left: 91.3, top: 20.7, side: "right", short: "REST" },
+      ];
   els.stageTicks.innerHTML = tickSpots
     .map((spot) => {
       const stage = TV_STAGES.find((entry) => entry.id === spot.id);
-      return `<button type="button" class="stage-tick" data-stage="${stage.id}" style="left:${spot.left}%;top:${spot.top}%;">${stage.label}</button>`;
+      return `<button type="button" class="stage-tick side-${spot.side}" data-stage="${stage.id}" style="left:${spot.left}%;top:${spot.top}%;">${compact ? spot.short : stage.label}</button>`;
     })
     .join("");
   els.stageTicks.querySelectorAll("[data-stage]").forEach((tick) => {
@@ -650,8 +1115,67 @@ function bindDials() {
   });
 }
 
+function toggleMealsDrawer(open = !state.mealsOpen) {
+  state.mealsOpen = open;
+  els.mealsDrawer.hidden = !open;
+  renderMealsDrawer();
+}
+
+function renderMealsDrawer() {
+  if (!els.mealsDrawer) return;
+  els.mealsDrawer.hidden = !state.mealsOpen;
+  const meals = listSavedMeals();
+  els.mealNameInput.value = els.mealNameInput.value || suggestedName();
+  els.mealsList.innerHTML = meals.length
+    ? meals
+        .map(
+          (meal) => `<article class="saved-meal-card">
+            <img src="${escapeHtml(meal.imageUrl || photoForMeal(meal.sampleId, meal.recipes))}" alt="${escapeHtml(meal.name)}" />
+            <div>
+              <strong>${escapeHtml(meal.name)}</strong>
+              <p>${meal.dishCount || meal.recipes.length} dishes · ${new Date(meal.savedAt).toLocaleString()}</p>
+            </div>
+            <button type="button" class="btn btn-hot" data-load-meal="${escapeHtml(meal.id)}">Load</button>
+            <button type="button" class="btn btn-danger" data-delete-meal="${escapeHtml(meal.id)}">Delete</button>
+          </article>`
+        )
+        .join("")
+    : `<p class="muted">No saved meals yet. Build a menu, name it, and tap Save Meal.</p>`;
+  bindSavedMealControls(els.mealsDrawer);
+}
+
+function downloadMeals() {
+  const blob = new Blob([exportMealsJson()], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "iron-master-chef-meals.json";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function bind() {
-  els.openPaste.addEventListener("click", () => els.pasteDeck.scrollIntoView({ behavior: "smooth" }));
+  els.openPaste.addEventListener("click", () => {
+    setStage("recipes", { announce: false });
+    els.pasteDeck.scrollIntoView({ behavior: "smooth" });
+  });
+  els.openMeals.addEventListener("click", () => toggleMealsDrawer(true));
+  els.closeMeals.addEventListener("click", () => toggleMealsDrawer(false));
+  els.saveMealBtn.addEventListener("click", () => saveCurrentMeal(els.mealNameInput.value));
+  els.exportMeals.addEventListener("click", downloadMeals);
+  els.importMeals.addEventListener("click", () => els.importMealsFile.click());
+  els.importMealsFile.addEventListener("change", async () => {
+    const file = els.importMealsFile.files?.[0];
+    if (!file) return;
+    try {
+      importMealsJson(await file.text());
+      state.importStatus = "Imported saved meals.";
+    } catch {
+      state.importStatus = "Could not import that JSON file.";
+    }
+    els.importMealsFile.value = "";
+    render();
+  });
   els.loadSunday.addEventListener("click", () => loadMenu("sundayRoast"));
   els.loadItalian.addEventListener("click", () => loadMenu("weeknightItalian"));
   els.voiceoverToggle.addEventListener("click", toggleVoiceover);
@@ -660,6 +1184,13 @@ function bind() {
     renderPasteCards();
   });
   els.analyzePlan.addEventListener("click", () => analyzeAndBuild());
+  els.importUrlBtn.addEventListener("click", () => runUrlImport(els.importUrlInput.value));
+  els.importUrlInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runUrlImport(els.importUrlInput.value);
+    }
+  });
   els.toggleGuide.addEventListener("click", () => {
     els.formatGuide.hidden = !els.formatGuide.hidden;
   });
@@ -688,6 +1219,11 @@ function bind() {
   ["fallbackPause", "deckPause"].forEach((key) => els[key].addEventListener("click", togglePause));
   els.deckMic.addEventListener("click", toggleVoice);
 
+  window.addEventListener("resize", () => {
+    placeStageTicks();
+    renderChrome();
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.target.matches("input, textarea, select")) return;
     const stage = stageFromKey(event.key);
@@ -709,6 +1245,7 @@ function bind() {
 function cacheEls() {
   const ids = [
     "open-paste",
+    "open-meals",
     "load-sunday",
     "load-italian",
     "voiceover-toggle",
@@ -743,11 +1280,22 @@ function cacheEls() {
     "add-paste-card",
     "analyze-plan",
     "parse-status",
+    "import-url-input",
+    "import-url-btn",
+    "import-status",
     "recipe-count",
     "add-recipe",
     "clear-all",
     "menu-summary",
     "recipe-cards",
+    "meals-drawer",
+    "close-meals",
+    "meal-name-input",
+    "save-meal-btn",
+    "meals-list",
+    "export-meals",
+    "import-meals",
+    "import-meals-file",
   ];
   ids.forEach((id) => {
     els[id.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = document.getElementById(id);
@@ -761,7 +1309,7 @@ function restore() {
     state.recipes = assignColors(saved.recipes);
     state.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
     state.sampleId = saved.sampleId;
-    state.tvStage = saved.settings?.tvStage || "plan";
+    state.tvStage = saved.settings?.tvStage || "recipes";
     const audioId = saved.settings?.audioMode;
     state.audioMode = Math.max(0, AUDIO_MODES.findIndex((mode) => mode.id === audioId));
     if (saved.serveTime) state.serveTime = new Date(saved.serveTime);
@@ -769,7 +1317,7 @@ function restore() {
   }
   els.formatGuide.textContent = PASTE_FORMAT_GUIDE;
   if (!ttsSupported()) els.voiceStatus.textContent = "Speech synthesis is not available in this browser.";
-  else els.voiceStatus.textContent = `Voiceover ready with ${currentVoiceName()}. Shortcuts: 1–7 stages, Space or Right Arrow next, Left Arrow back, R repeat.`;
+  else els.voiceStatus.textContent = `Voiceover ready with ${currentVoiceName()}. Shortcuts: 1–9 stages, Space or Right Arrow next, Left Arrow back, R repeat.`;
 }
 
 function init() {

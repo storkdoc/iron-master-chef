@@ -77,6 +77,13 @@ p { margin: 0 0 0.75rem; line-height: 1.45; }
 .btn-ghost { background: transparent; }
 .btn-small { padding: 0.3rem 0.65rem; font-size: 0.85rem; }
 .btn-xl { min-height: 3rem; min-width: 6.5rem; font-size: 1.05rem; }
+.btn-danger, .crt-btn-danger {
+  background: #6d2420;
+  border-color: #a33b32;
+  color: #ffe8e4;
+  min-height: 2.2rem;
+  min-width: 4.4rem;
+}
 
 main { padding: 0.6rem 0.7rem 2.5rem; }
 .tv-hero {
@@ -210,11 +217,19 @@ main { padding: 0.6rem 0.7rem 2.5rem; }
   border: 0;
   background: transparent;
   color: #f0d7a2;
-  font-size: clamp(0.42rem, 0.85vw, 0.68rem);
-  letter-spacing: 0.08em;
-  text-shadow: 0 1px 2px #000;
-  padding: 0.1rem 0.15rem;
+  font-size: clamp(0.32rem, 0.58vw, 0.5rem);
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 1px 0 #2a1a10,
+    0 0 4px #000,
+    0 1px 2px #000;
+  padding: 0.04rem 0.06rem;
+  white-space: nowrap;
+  font-weight: 600;
 }
+.stage-tick.side-left { transform: translate(-100%, -50%); }
+.stage-tick.side-right { transform: translate(0, -50%); }
+.stage-tick.side-top { transform: translate(-50%, -100%); }
 .stage-tick.is-active { color: #fff4c8; font-weight: 700; }
 
 .led-stack {
@@ -408,7 +423,7 @@ textarea, input[type="text"], input[type="number"], input[type="time"], select {
   margin: 0.35rem 0 0.55rem;
 }
 .crt-progress > div { height: 100%; background: linear-gradient(90deg, #8fbf88, #e2b15a); }
-.mise-board.consolidated { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.45rem; }
+.mise-board.consolidated { display: grid; grid-template-columns: 1fr; gap: 0.45rem; }
 .mise-col, .mise-dish {
   background: rgba(12, 16, 12, 0.72);
   border: 1px solid #3d4a32;
@@ -416,11 +431,18 @@ textarea, input[type="text"], input[type="number"], input[type="time"], select {
   padding: 0.4rem;
 }
 .crt-check {
-  display: flex;
-  gap: 0.4rem;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.3rem;
+  align-items: center;
   font-size: clamp(0.72rem, 1.3vw, 0.95rem);
   margin: 0.18rem 0;
+}
+.crt-check em {
+  max-width: 5.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .crt-check.checked { opacity: 0.55; text-decoration: line-through; }
 .crt-check em { color: #b7c7a8; font-style: normal; }
@@ -446,7 +468,16 @@ textarea, input[type="text"], input[type="number"], input[type="time"], select {
   padding: 0.3rem 0.4rem;
   min-width: 0;
 }
-.station-card svg { width: 100%; height: 42px; display: block; }
+.station-card svg { display: none; }
+.station-photo {
+  width: 100%;
+  height: 54px;
+  object-fit: cover;
+  display: block;
+  border-radius: 6px;
+  margin-bottom: 0.2rem;
+  filter: saturate(1.05) contrast(1.05);
+}
 .station-card strong { display: block; font-size: clamp(0.72rem, 1.3vw, 0.95rem); }
 .station-card span { color: #e2b15a; font-size: 0.68rem; letter-spacing: 0.08em; }
 .station-card p { margin: 0.1rem 0 0; color: #c9d7bc; font-size: 0.7rem; line-height: 1.25; }
@@ -491,20 +522,176 @@ textarea, input[type="text"], input[type="number"], input[type="time"], select {
   .tv-hero { min-height: 0; }
   .tv-frame { width: min(100vw - 0.6rem, 720px); }
   .crt-content { height: calc(100% - 2.3rem); padding: 0.45rem 0.5rem 0.25rem; }
-  .station-card svg { height: 28px; }
+  .station-photo { height: 36px; }
   .station-card p { display: none; }
-  .stage-ticks { display: none; }
+  .stage-tick { font-size: 0.4rem; letter-spacing: 0.02em; padding: 0; line-height: 1; }
   .led-stack { display: none; }
   .crt-content { height: 100%; padding: 0.4rem 0.45rem 0.4rem; }
   .channel-head h2, .channel-empty h2 { font-size: 1.05rem; }
   .plan-stats { grid-template-columns: 1fr 1fr; }
   .live-instruction { font-size: 1.05rem; }
   .live-timer strong, #timer-digits { font-size: 1.45rem; }
-  .station-card svg { display: none; }
   .recipe-card-head .recipe-course { width: 100%; }
 }
 
 @media (max-width: 640px) {
   .crt-fallback { display: none; }
   .fallback-row .btn-xl { min-width: 5.2rem; }
+}
+
+.url-import, .saved-save-row, .quick-add, .deck-import {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 0.45rem 0;
+}
+.url-import label, .deck-import label { flex: 1; min-width: 180px; display: grid; gap: 0.2rem; }
+.url-import span, .deck-import span { font-size: 0.78rem; letter-spacing: 0.06em; color: #e2b15a; }
+.import-status, .import-note, .source-line, .recipe-import-note, .recipe-source {
+  color: #ffd7a1;
+  font-size: 0.82rem;
+}
+.source-line a, .recipe-source a { color: #ffe7b0; }
+
+.photo-banner {
+  position: relative;
+  margin: 0 0 0.5rem;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #3d4a32;
+  background: #0b0d0b;
+}
+.photo-banner img {
+  display: block;
+  width: 100%;
+  height: 92px;
+  object-fit: cover;
+}
+.photo-banner.is-compact img { height: 78px; }
+.photo-banner figcaption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.35rem 0.55rem;
+  background: linear-gradient(180deg, transparent, rgba(0,0,0,0.78));
+  color: #fff6e4;
+}
+.photo-banner figcaption span {
+  display: block;
+  letter-spacing: 0.14em;
+  font-size: 0.62rem;
+  color: #e2b15a;
+}
+.photo-banner figcaption strong { font-size: 0.92rem; }
+
+.crt-recipe-card, .saved-meal-chip, .saved-meal-card, .ingredient-row, .crt-edit-row {
+  display: grid;
+  gap: 0.35rem;
+}
+.crt-recipe-card {
+  grid-template-columns: 108px 1fr;
+  background: rgba(10, 12, 10, 0.78);
+  border: 1px solid #3d4a32;
+  border-radius: 10px;
+  padding: 0.4rem;
+  margin-bottom: 0.45rem;
+}
+.recipe-thumb, .recipe-photo, .saved-meal-chip img, .saved-meal-card img {
+  width: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #111;
+}
+.recipe-thumb { height: 108px; }
+.recipe-photo { height: 160px; margin-bottom: 0.55rem; }
+.crt-recipe-card header, .quick-add {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.crt-recipe-card header .crt-btn { flex: 0 0 auto; }
+.crt-edit-row, .crt-step-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.3rem;
+  align-items: center;
+}
+.crt-step-row { grid-template-columns: minmax(0, 1.4fr) 4.2rem 6.2rem auto; }
+.crt-recipe-card input, .crt-recipe-card select, .crt-recipe-card textarea,
+.channel-ingredients input, .channel-ingredients select, .channel-mise input, .channel-mise select,
+.channel-recipes input, .channel-recipes select, .channel-recipes textarea {
+  background: #101410;
+  color: #f4ffe8;
+  border: 1px solid #3d4a32;
+  border-radius: 8px;
+  padding: 0.28rem 0.4rem;
+}
+.crt-recipe-card header input[type=text] { flex: 1; min-width: 8rem; }
+.crt-edit-row input[type=text], .ingredient-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.ingredient-row input[type=text] { flex: 1; min-width: 7rem; }
+.dish-tag {
+  border-radius: 999px;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.68rem;
+  color: #fff;
+}
+.ingredient-group, .saved-strip, .crt-paste-card {
+  background: rgba(10, 12, 10, 0.72);
+  border: 1px solid #3d4a32;
+  border-radius: 10px;
+  padding: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+.saved-meal-chip, .saved-meal-card {
+  grid-template-columns: 64px 1fr auto auto;
+  align-items: center;
+  margin: 0.3rem 0;
+}
+.saved-meal-chip img, .saved-meal-card img { height: 48px; }
+.muted-crt { color: #b7c7a8; }
+.crt-btn { min-height: 2rem; }
+.draft-paste { display: grid; gap: 0.3rem; margin: 0.35rem 0; }
+
+.meals-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0,0,0,0.55);
+  display: grid;
+  justify-items: end;
+}
+.meals-drawer-panel {
+  width: min(420px, 100%);
+  height: 100%;
+  overflow: auto;
+  background: #1c1612;
+  border-left: 1px solid #5a4330;
+  padding: 1rem;
+}
+.meals-list { display: grid; gap: 0.55rem; margin-top: 0.7rem; }
+.saved-meal-card {
+  background: #140f0c;
+  border: 1px solid #5a4330;
+  border-radius: 12px;
+  padding: 0.5rem;
+}
+.saved-meal-card p { margin: 0; color: #cbbba6; font-size: 0.82rem; }
+
+@media (max-width: 900px) {
+  .crt-recipe-card, .saved-meal-chip, .saved-meal-card {
+    grid-template-columns: 1fr;
+  }
+  .ingredient-row, .crt-edit-row, .crt-check {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .ingredient-row .dish-tag, .crt-check em { display: none; }
+  .photo-banner img, .photo-banner.is-compact img { height: 64px; }
+  .recipe-thumb { height: 72px; }
 }
